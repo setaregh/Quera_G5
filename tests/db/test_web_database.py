@@ -153,6 +153,29 @@ async def test_lost_connection_can_be_tried_again(
     assert again.status_code == 200
 
 
+async def test_background_work_can_save_before_the_database_closes(
+    web_settings: WebSettings, records: Records
+) -> None:
+    case = await records.case()
+    app = create_app(web_settings)
+
+    async def work() -> None:
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            async with app.state.database.background_sessions() as session, session.begin():
+                (await session.get_one(Case, case)).item_type = "phone"
+            raise
+
+    async with app.router.lifespan_context(app):
+        app.state.background.start(work(), "work")
+        await asyncio.sleep(0)
+
+    assert await records.value("cases", "item_type", case) == "phone"
+    left_open = "SELECT count(*) FROM pg_stat_activity WHERE application_name LIKE 'lost-items%'"
+    assert await records.owner.fetchval(f"{left_open} AND datname = current_database()") == 0
+
+
 # Sessions
 
 
