@@ -115,8 +115,8 @@ from app.models import Case, Message
 - **Do not touch `version`.** SQLAlchemy raises it on every change to a case, item or summary. A save
   based on an outdated copy raises `StaleDataError`.
 - **Do not read protected columns.** Reading `password_hash` or `private_mark` raises an error.
-- **Lock rows in this order,** when one transaction needs several: case, items by ID, reservation, AI
-  run, message. A fixed order prevents deadlocks.
+- **Lock rows with the helpers** in `app.db.locks`, in this order: case, items, reservation, AI run. A
+  fixed order prevents deadlocks. See [Building a feature](team-integration.md#locks).
 
 ## Conventions
 

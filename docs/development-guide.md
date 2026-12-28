@@ -7,12 +7,13 @@ Follow the [README](../README.md) first to install the project and start the bac
 | Path | Contents |
 |---|---|
 | `backend/app/main.py` | Builds the web application |
-| `backend/app/core/` | Settings, and later errors and logging |
+| `backend/app/core/` | Settings, errors, logging and password hashing |
+| `backend/app/modules/` | One folder per feature. See [Building a feature](team-integration.md). |
 | `compose.yaml` | The PostgreSQL container, safe for production |
 | `compose.override.yaml` | Opens a local port, in development only |
 | `docker/postgres/` | Creates the database roles and databases on first start |
 | `backend/app/models/` | The database models |
-| `backend/app/db/` | What the models share, and the lists of allowed values |
+| `backend/app/db/` | Connections, sessions, locks, rule answers and the lists of allowed values |
 | `migrations/` | Every change to the database schema, in order, and the test data in `seed.py` |
 | `scripts/` | Commands for developers |
 | `tests/` | Automated tests. Those in `tests/db/` need the database container. |
@@ -51,6 +52,21 @@ through the web application cannot reach those passwords.
 | `DB_NAME` | No | `lost_items` | |
 | `DB_PASSWORD` | Yes | | At least 16 characters |
 | `JWT_SECRET` | Yes | | At least 32 characters |
+| `DB_SSL` | No | `disable` | `disable`, `require` or `verify-full`. Production refuses `disable`. |
+| `MAX_WEB_WORKERS` | No | `2` | See below |
+| `WEB_CONCURRENCY` | No | `1` | How many workers to start. Set it in the environment, not in `.env`. |
+
+### Workers and connections
+
+A worker uses at most 10 database connections: 8 for requests and 2 for background work. During a
+restart, old and new workers run together, so two workers can need 40. The `app_user` role is limited
+to 45.
+
+The backend refuses to start if `MAX_WEB_WORKERS` does not fit. To allow more, first raise the limit in
+`docker/postgres/initdb/01-roles-and-databases.sql`. That file runs only on an empty volume, so run
+`ALTER ROLE app_user CONNECTION LIMIT 60` in the console of an existing database too.
+
+Start workers with `WEB_CONCURRENCY`, not with `--workers`, because the backend cannot see that one.
 
 ### Add a web setting
 
@@ -167,8 +183,9 @@ docker compose -f compose.yaml up -d --wait
 
 ### Personal data in logs
 
-The server log leaves out row contents when a write breaks a rule. The Python error for the same
-event still contains them in `error.detail`, so never log or return that value.
+The database log leaves out row contents when a write breaks a rule. The Python error for the same
+event still quotes them. Our own log removes that text, so log errors with `logger.exception(...)` and
+never with `str(error)`.
 
 ## Tests
 
@@ -187,6 +204,7 @@ The tests rebuild `lost_items_test` from the migrations on every run. Do not kee
 | `test_case_rules.py` | Cases, accepting them, and the history |
 | `test_ai_run_rules.py` | Leases and results of AI calls |
 | `test_rights.py` | Every right of every role, exactly |
+| `test_web_database.py`, `test_locks.py`, `test_startup.py` | Requests, sessions, pools, locks and startup checks |
 | `test_migrations.py`, `test_models.py`, `test_roles.py` | The schema, the models and the database roles |
 
 To test a database rule, ask for the `records` fixture. It adds valid rows as the web role, so a test

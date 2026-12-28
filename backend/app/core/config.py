@@ -8,9 +8,11 @@ import os
 from collections.abc import Mapping
 from enum import StrEnum
 from pathlib import Path
+from typing import Self
 
-from pydantic import Field, SecretStr, ValidationError
+from pydantic import Field, SecretStr, ValidationError, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import URL
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 WEB_ENV_FILE = PROJECT_ROOT / ".env"
@@ -35,6 +37,14 @@ class Environment(StrEnum):
     PRODUCTION = "production"
 
 
+class DatabaseEncryption(StrEnum):
+    """How the connection to PostgreSQL is protected. The names are PostgreSQL's own."""
+
+    DISABLE = "disable"
+    REQUIRE = "require"
+    VERIFY_FULL = "verify-full"
+
+
 class DatabaseLocation(BaseSettings):
     """Where the database is. Holds no secrets, so every kind of process may use it."""
 
@@ -57,6 +67,29 @@ class WebSettings(DatabaseLocation):
     app_env: Environment = Environment.DEVELOPMENT
     db_password: SecretStr = Field(min_length=16)
     jwt_secret: SecretStr = Field(min_length=32)
+    db_ssl: DatabaseEncryption = DatabaseEncryption.DISABLE
+
+    # Uvicorn itself reads WEB_CONCURRENCY to decide how many workers it starts.
+    web_concurrency: int = Field(default=1, ge=1)
+    # Across all servers together. The startup check compares it with the database role's limit.
+    max_web_workers: int = Field(default=2, ge=1)
+
+    @model_validator(mode="after")
+    def require_encryption_in_production(self) -> Self:
+        if self.app_env is Environment.PRODUCTION and self.db_ssl is DatabaseEncryption.DISABLE:
+            raise ValueError("DB_SSL must be require or verify-full in production")
+        return self
+
+    def database_url(self) -> URL:
+        """Address for ``app_user``, the only role the web process may use."""
+        return URL.create(
+            "postgresql+asyncpg",
+            username="app_user",
+            password=self.db_password.get_secret_value(),
+            host=self.db_host,
+            port=self.db_port,
+            database=self.db_name,
+        )
 
 
 def load_web_settings(env_file: Path | None = WEB_ENV_FILE) -> WebSettings:
@@ -80,8 +113,8 @@ def reject_admin_secrets(environment: Mapping[str, str]) -> None:
 
 def describe_problems(error: ValidationError) -> str:
     """List each invalid setting by name. Values are left out because they may be secrets."""
-    problems = (
-        f"  {'.'.join(str(part) for part in problem['loc']).upper()}: {problem['msg']}"
-        for problem in error.errors(include_input=False, include_url=False)
-    )
-    return "Invalid settings:\n" + "\n".join(problems)
+    lines = ["Invalid settings:"]
+    for problem in error.errors(include_input=False, include_url=False):
+        name = ".".join(str(part) for part in problem["loc"]).upper()
+        lines.append(f"  {name}: {problem['msg']}" if name else f"  {problem['msg']}")
+    return "\n".join(lines)
