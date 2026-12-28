@@ -5,12 +5,12 @@ tested.
 
 | | |
 |---|---|
-| Commit | `332d3ab` |
+| Commit | `95726c6` |
 | Date | 2026-12-28 |
 | Versions | Python 3.13.16, PostgreSQL 18.7 (Docker), FastAPI 0.169.1, SQLAlchemy 2.0.59, asyncpg 0.32.0 |
 | Machine | macOS on Apple silicon, from a new clone with an empty database, following only the README |
 
-**Summary:** the backend foundation passes all 389 tests. No feature exists yet, so none of the six main
+**Summary:** the backend foundation passes all 400 tests. No feature exists yet, so none of the six main
 scenarios from the brief has been tested through the API.
 
 ## Run the tests
@@ -27,9 +27,9 @@ Expected: no finding from the first three checks, and no failed test. Actual out
 
 ```text
 All checks passed!
-86 files already formatted
-Success: no issues found in 68 source files
-389 passed in 35.03s
+96 files already formatted
+Success: no issues found in 77 source files
+400 passed in 29.25s
 ```
 
 ## The six main scenarios
@@ -41,7 +41,7 @@ must guarantee. The owner of each module adds the API test and its output here.
 |---|---|---|
 | 1. Access | Rights of every database role. PostgreSQL does not know which passenger is asking. | Not tested |
 | 2. Repeated message | The same ID is saved once, also when sent twice at the same moment | Not tested |
-| 3. Two operators | One of two operators who accept at the same moment is refused | Not tested |
+| 3. Two operators | The second operator waits, and then sees who was first | Not tested |
 | 4. Slow model | A late answer cannot replace an interrupted reply | Not tested |
 | 5. Reservations at the same time | One of two transactions is refused | Not tested |
 | 6. Repeated cancellation | The second reservation stays active | Not tested |
@@ -49,20 +49,21 @@ must guarantee. The owner of each module adds the API test and its output here.
 | Error during a delivery (p. 12) | An error undoes a whole transaction, shown with another change | Not tested |
 | Lost answer after a delivery (p. 12) | A repeated click adds one event | Not tested |
 | Late answer in the panel (p. 11) | Nothing | Not tested |
-| Four chats at once | Four overloaded workers stay within 40 connections, without a model | Not tested |
+| Four chats at once | Overloaded workers stay within the planned connections, without a model | Not tested |
 
 ## What the foundation tests cover
 
 | Subject | Tests | Files in `tests/` |
 |---|---|---|
-| Rules for items, cases, messages and AI runs | 123 | `db/test_*_rules.py` |
-| Roles and rights, compared with a written list | 54 | `db/test_roles.py`, `db/test_rights.py` |
+| Rules for items, cases, messages and AI runs | 119 | `db/test_*_rules.py` |
+| Roles and rights, compared with a written list | 52 | `db/test_roles.py`, `db/test_rights.py` |
 | Migration up, down and up, and the models | 53 | `db/test_migrations.py`, `db/test_models.py` |
-| Test data and reset | 25 | `db/test_test_data.py`, `test_reset_guards.py` |
-| Requests, errors, log, sessions, pools, locks | 47 | `test_error_answers.py`, `db/test_web_database.py`, `db/test_locks.py` |
-| Settings, startup checks, passwords | 41 | `test_config.py`, `test_process_isolation.py`, `test_passwords.py`, `db/test_startup.py` |
-| Ownership of AI runs, background work, shutdown | 20 | `db/test_leases.py`, `test_background.py`, `db/test_shutdown.py` |
-| Backup, restore, integrity check | 26 | `db/test_backup.py`, `db/test_integrity.py` |
+| Test data and reset | 27 | `db/test_test_data.py`, `test_reset_guards.py` |
+| An event and its message to the passenger | 2 | `db/test_history.py` |
+| Requests, errors, log, sessions, pools, locks | 51 | `test_error_answers.py`, `db/test_web_database.py`, `db/test_locks.py` |
+| Settings, startup checks, passwords | 34 | `test_config.py`, `test_process_isolation.py`, `test_passwords.py`, `db/test_startup.py` |
+| Ownership of AI runs, background work, shutdown | 34 | `db/test_leases.py`, `test_background.py`, `db/test_shutdown.py` |
+| Backup, restore, integrity check | 28 | `db/test_backup.py`, `db/test_integrity.py` |
 
 Output of the most important ones, from `uv run pytest -v`:
 
@@ -73,7 +74,7 @@ tests/db/test_item_rules.py::test_merged_codes_lead_to_one_item PASSED
 tests/db/test_item_rules.py::test_stale_page_cannot_reserve_a_merged_item PASSED
 tests/db/test_item_rules.py::test_two_reserved_items_can_be_merged_after_one_is_cancelled PASSED
 tests/db/test_item_rules.py::test_opposite_merges_never_form_a_cycle PASSED
-tests/db/test_case_rules.py::test_two_operators_accepting_at_once_leave_one PASSED
+tests/db/test_locks.py::test_second_operator_waits_and_then_sees_who_was_first PASSED
 tests/db/test_message_rules.py::test_repeated_message_is_saved_once PASSED
 tests/db/test_message_rules.py::test_same_message_sent_twice_at_once_is_saved_once PASSED
 tests/db/test_message_rules.py::test_late_answer_cannot_replace_an_interrupted_one PASSED
@@ -82,25 +83,25 @@ tests/db/test_leases.py::test_worker_that_wakes_up_after_a_retry_writes_nothing 
 tests/db/test_leases.py::test_worker_and_sweep_never_both_win PASSED
 tests/db/test_shutdown.py::test_stopped_server_closes_its_replies PASSED
 tests/db/test_shutdown.py::test_next_server_ends_the_replies_of_a_killed_one PASSED
-tests/db/test_web_database.py::test_four_overloaded_workers_stay_within_forty_connections PASSED
+tests/db/test_web_database.py::test_overloaded_workers_open_no_more_connections_than_planned PASSED
 tests/db/test_backup.py::test_restored_copy_is_the_same_and_the_backend_runs_on_it PASSED
 ```
 
-The tests were also tested. We broke 45 lines of code on purpose, one at a time, in the sessions, locks,
-leases, shutdown, backup and integrity check. A test failed for all except one, where a second protection
-gives the same result. Each of the 61 database rules was removed once as well, and a test failed each
-time.
+The tests were also tested. We broke 53 lines of code on purpose, one at a time. The tests missed five of
+them at first. Three showed a gap, which now has a test. One line turned out to be unnecessary and was
+removed, and one break only changed a number that the startup check allows. Each of the 61 database rules
+was removed once as well, and a test failed each time.
 
-The full suite also passed five times in a row with the processor overloaded, which took up to two minutes
-instead of 35 seconds.
+The full suite also passed four times in a row with the processor overloaded, which took up to two minutes
+instead of 30 seconds.
 
 ## Checked by hand
 
-These ran on the same code, one commit version earlier. Only one automated test has changed since.
+The fourth and the last one ran before the code was restructured. The others were repeated after it.
 
 | Check | Result |
 |---|---|
-| Kill a backend in the middle of a reply, with the real time limits, while a second one runs | The reply was marked as interrupted after 20.0 seconds, in three of three runs. The limit is 25. |
+| Kill a backend in the middle of a reply, with the real time limits, while a second one runs | The reply was marked as interrupted after 20 seconds, in three of three runs. The limit is 25. |
 | Stop PostgreSQL while the backend runs, then start it | 503 while it was off, 200 again without a restart of the backend |
 | Back up, restore into a new database, set `DB_NAME`, restart container and backend | Container healthy, `/api/health` answered 200, no problems found |
 | Break the first start of the container halfway | Reported as unhealthy, instead of running without its rights |
