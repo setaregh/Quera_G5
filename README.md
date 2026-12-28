@@ -4,8 +4,8 @@ A web application for tracking items left behind after a ride. Passengers report
 chat, an assistant asks follow-up questions, and support operators match the report with what
 drivers have found.
 
-**Status:** the backend foundation is ready: database, tables, test data, sessions and error handling.
-The features and the frontend are not built yet.
+**Status:** the backend foundation is ready and tested, from the database to backup and shutdown. The
+features and the frontend are not built yet.
 
 ## Requirements
 
@@ -107,6 +107,7 @@ run `uv run pytest -m "not db"` for the rest.
 ## Documentation
 
 - [Building a feature](docs/team-integration.md): **start here** to write a feature.
+- [Test results](RESULTS.md): what was tested, the real output, and what is not tested yet.
 - [Architecture](docs/architecture.md): the parts, and the path of a change.
 - [Decisions](docs/decisions/README.md): why it is built this way.
 - [Database](docs/database.md): tables, rules and how to use the models.
