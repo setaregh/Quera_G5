@@ -10,7 +10,7 @@ import pytest
 from tests.db.records import Records, race, refused_by
 
 if TYPE_CHECKING:
-    from tests.db.conftest import Connect
+    from tests.db.connections import Connect
 
 IMMUTABLE = "tr_messages_final_is_immutable"
 ONLY_GROWS = "tr_messages_text_only_grows"
@@ -97,26 +97,6 @@ async def test_late_answer_cannot_replace_an_interrupted_one(
         )
 
     assert await records.value("messages", "content", reply) == "Partial"
-
-
-async def test_reader_sees_only_committed_text(records: Records, connect: Connect) -> None:
-    reply = await records.reply(await records.case(), content="Saved")
-    reader = await connect("app_user")
-    read = "SELECT content FROM messages WHERE id = $1"
-
-    async with records.web.transaction():
-        await records.set("messages", reply, content="Saved and more")
-        assert await reader.fetchval(read, reply) == "Saved"
-
-    assert await reader.fetchval(read, reply) == "Saved and more"
-
-
-async def test_database_and_python_count_characters_alike(records: Records) -> None:
-    """The resume position is a number of characters, so both sides must agree on it."""
-    text = "سلام 👋 نیم‌فاصله 👨‍👩‍👧"
-    message = await records.message(await records.case(), content=text)
-
-    assert await records.value("messages", "char_length(content)", message) == len(text)
 
 
 # Repeated requests

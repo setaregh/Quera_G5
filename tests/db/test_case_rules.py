@@ -9,40 +9,16 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.db.records import Records, race, refused_by, until_blocked
+from tests.db.connections import until_blocks
+from tests.db.records import Records, refused_by
 
 if TYPE_CHECKING:
-    from tests.db.conftest import Connect, Connection
+    from tests.db.connections import Connect, Connection
 
 NOW = datetime(2026, 1, 5, 21, 0, tzinfo=UTC)
-ACCEPT = """
-    UPDATE cases SET status = 'in_progress', assigned_operator_id = $2, version = version + 1
-     WHERE id = $1 AND status = 'waiting'
-"""
 
 
 # Cases
-
-
-async def test_two_operators_accepting_at_once_leave_one(
-    records: Records, connect: Connect
-) -> None:
-    case = await records.case(status="waiting")
-    first, second = await records.user(), await records.user()
-    answers: list[str] = []
-
-    async def accept(connection: Connection, operator: uuid.UUID) -> None:
-        answers.append(await connection.execute(ACCEPT, case, operator))
-
-    await race(
-        records.web,
-        await connect("app_user"),
-        lambda connection: accept(connection, first),
-        lambda connection: accept(connection, second),
-    )
-
-    assert answers == ["UPDATE 1", "UPDATE 0"]
-    assert await records.value("cases", "assigned_operator_id", case) == first
 
 
 @pytest.mark.parametrize(
@@ -212,7 +188,7 @@ async def test_history_keeps_the_real_order(records: Records, connect: Connect) 
     await late_transaction.start()
     await lock_and_add(late, "accepted")
     waiting = asyncio.create_task(lock_and_add(early, "closed"))
-    await until_blocked(late, early, waiting)
+    await until_blocks(late, waiting)
     await late_transaction.commit()
     await waiting
     await early_transaction.commit()

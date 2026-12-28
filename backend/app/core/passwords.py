@@ -1,22 +1,24 @@
 """Password hashing with Argon2id.
 
-Both functions take tens of milliseconds on purpose. In async code, call them through
-``asyncio.to_thread`` so that other requests keep running.
+Hashing takes tens of milliseconds on purpose. Both functions do it in another thread, so that
+other requests keep running.
 """
 
+import asyncio
+
 from argon2 import PasswordHasher
-from argon2.exceptions import InvalidHashError, VerificationError
+from argon2.exceptions import VerifyMismatchError
 
 _hasher = PasswordHasher()
 
 
-def hash_password(password: str) -> str:
-    return _hasher.hash(password)
+async def hash_password(password: str) -> str:
+    return await asyncio.to_thread(_hasher.hash, password)
 
 
-def verify_password(password: str, password_hash: str) -> bool:
-    """Tell whether the password belongs to the hash. A damaged hash matches nothing."""
+async def verify_password(password: str, password_hash: str) -> bool:
+    """Tell whether the password belongs to the hash. A damaged hash is an error."""
     try:
-        return _hasher.verify(password_hash, password)
-    except (VerificationError, InvalidHashError):
+        return await asyncio.to_thread(_hasher.verify, password_hash, password)
+    except VerifyMismatchError:
         return False

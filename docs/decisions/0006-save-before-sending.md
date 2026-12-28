@@ -15,5 +15,5 @@ it has, as `<reply id>:<number>`, and asks for the rest. Saved text can grow but
 **Cost.** One small write at most every half second for each reply. A reply can finish with nobody
 watching, so the whole reply is limited to 60 seconds.
 
-**Proof.** `test_streaming_text_is_never_rewritten` and `test_reader_sees_only_committed_text`. Streaming
+**Proof.** `test_streaming_text_is_never_rewritten`. Streaming
 itself belongs to the chat module and is not built yet.

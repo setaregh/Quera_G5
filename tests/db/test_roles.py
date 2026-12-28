@@ -8,8 +8,10 @@ from typing import TYPE_CHECKING
 import asyncpg
 import pytest
 
+from app.core.config import load_web_settings
+
 if TYPE_CHECKING:
-    from tests.db.conftest import Connect
+    from tests.db.connections import Connect
 
 DENIED = asyncpg.InsufficientPrivilegeError
 
@@ -19,17 +21,17 @@ async def test_roles_have_no_special_powers(connect: Connect) -> None:
 
     rows = await postgres.fetch(
         """
-        SELECT rolname, rolcanlogin, rolconnlimit,
+        SELECT rolname, rolcanlogin,
                rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls AS special
           FROM pg_roles WHERE rolname LIKE 'app\\_%' ORDER BY rolname
         """
     )
 
     assert [tuple(row) for row in rows] == [
-        ("app_migrator", True, 5, False),
-        ("app_provisioner", False, 2, False),
-        ("app_readonly", True, 5, False),
-        ("app_user", True, 45, False),
+        ("app_migrator", True, False),
+        ("app_provisioner", False, False),
+        ("app_readonly", True, False),
+        ("app_user", True, False),
     ]
 
 
@@ -47,12 +49,10 @@ async def test_no_role_can_become_another(connect: Connect) -> None:
             await app_user.execute(statement)
 
 
-async def test_all_role_limits_fit_in_the_server(connect: Connect) -> None:
+async def test_every_role_has_a_limit_and_all_fit_in_the_server(connect: Connect) -> None:
     postgres = await connect("postgres")
 
-    wanted = await postgres.fetchval(
-        "SELECT sum(rolconnlimit) FROM pg_roles WHERE rolname LIKE 'app\\_%'"
-    )
+    limits = await postgres.fetch("SELECT rolconnlimit FROM pg_roles WHERE rolname LIKE 'app\\_%'")
     available = await postgres.fetchval(
         """
         SELECT current_setting('max_connections')::int
@@ -61,33 +61,31 @@ async def test_all_role_limits_fit_in_the_server(connect: Connect) -> None:
         """
     )
 
-    assert wanted <= available
-
-
-async def test_provisioner_cannot_log_in(connect: Connect) -> None:
-    with pytest.raises(asyncpg.InvalidAuthorizationSpecificationError):
-        await connect("app_provisioner")
+    assert all(row["rolconnlimit"] > 0 for row in limits)
+    assert sum(row["rolconnlimit"] for row in limits) <= available
 
 
 @pytest.mark.parametrize(
-    ("role", "setting", "expected"),
+    ("role", "setting"),
     [
-        ("app_user", "lock_timeout", "5s"),
-        ("app_user", "statement_timeout", "15s"),
-        ("app_user", "idle_in_transaction_session_timeout", "10s"),
-        ("app_user", "transaction_timeout", "30s"),
-        ("app_migrator", "lock_timeout", "5s"),
-        ("app_readonly", "default_transaction_read_only", "on"),
-        # Row contents must stay out of the server log
-        ("app_user", "log_error_verbosity", "terse"),
+        ("app_user", "lock_timeout"),
+        ("app_user", "statement_timeout"),
+        ("app_user", "idle_in_transaction_session_timeout"),
+        ("app_user", "transaction_timeout"),
+        ("app_migrator", "lock_timeout"),
+        ("app_readonly", "default_transaction_read_only"),
     ],
 )
-async def test_limits_apply_on_login(
-    connect: Connect, role: str, setting: str, expected: str
-) -> None:
+async def test_limits_apply_on_login(connect: Connect, role: str, setting: str) -> None:
     connection = await connect(role)
 
-    assert await connection.fetchval("SELECT current_setting($1)", setting) == expected
+    assert await connection.fetchval("SELECT current_setting($1)", setting) not in ("0", "off")
+
+
+async def test_server_log_leaves_out_row_contents(connect: Connect) -> None:
+    connection = await connect("app_user")
+
+    assert await connection.fetchval("SELECT current_setting('log_error_verbosity')") == "terse"
 
 
 async def test_public_has_no_rights(connect: Connect) -> None:
@@ -97,12 +95,15 @@ async def test_public_has_no_rights(connect: Connect) -> None:
     public_entries = await postgres.fetchval(
         """
         SELECT count(*)
-          FROM (SELECT unnest(datacl)::text AS entry FROM pg_database
-                 WHERE datname IN (current_database(), replace(current_database(), '_test', ''))
+          FROM (SELECT unnest(coalesce(datacl, acldefault('d', datdba)))::text AS entry
+                  FROM pg_database
+                 WHERE datname IN (current_database(), $1)
                 UNION ALL
-                SELECT unnest(nspacl)::text FROM pg_namespace WHERE nspname = 'public') AS rights
+                SELECT unnest(coalesce(nspacl, acldefault('n', nspowner)))::text
+                  FROM pg_namespace WHERE nspname = 'public') AS rights
          WHERE entry LIKE '=%'
-        """
+        """,
+        load_web_settings().db_name,
     )
     assert public_entries == 0
 

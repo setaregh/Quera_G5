@@ -16,4 +16,4 @@ does not fit. A request that waits 5 seconds for a connection gets 503.
 **Cost.** At most two workers until someone raises the limit of the role.
 
 **Proof.** `test_background_work_continues_while_requests_use_every_connection` and
-`test_four_overloaded_workers_stay_within_forty_connections`.
+`test_overloaded_workers_open_no_more_connections_than_planned`.

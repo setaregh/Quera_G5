@@ -7,7 +7,7 @@ it. If it wakes up later, it could write into a reply that was already ended and
 renews it with every write. Each write first locks the run and then checks the lease with the clock of
 the database, in two statements. In one statement, PostgreSQL could check the lease, wait for the lock,
 and write after the lease has expired. Every process ends expired runs at startup and every 10 seconds.
-Trying again creates a new run with a higher number.
+Trying again creates a new run with a higher number. A run and its reply always end together.
 
 **Not chosen**
 

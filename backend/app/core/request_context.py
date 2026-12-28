@@ -3,6 +3,7 @@
 import logging
 import time
 import uuid
+from collections.abc import Mapping
 from contextvars import ContextVar
 
 from starlette.datastructures import MutableHeaders
@@ -11,16 +12,23 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger(__name__)
 
+# The field of a log record that holds the milliseconds a request took
+DURATION = "duration_ms"
+
 current_request_id: ContextVar[str | None] = ContextVar("current_request_id", default=None)
 
 
 def error_response(
-    status_code: int, code: str, message: str, details: dict[str, object] | None = None
+    status_code: int,
+    code: str,
+    message: str,
+    *,
+    headers: Mapping[str, str] | None = None,
+    **details: object,
 ) -> JSONResponse:
     """The one shape that every error answer has."""
-    error = {"code": code, "message": message, "request_id": current_request_id.get()}
-    headers = {"Retry-After": "1"} if status_code == 503 else None
-    return JSONResponse({"error": error | (details or {})}, status_code, headers)
+    error = {"code": code, "message": message, "request_id": current_request_id.get(), **details}
+    return JSONResponse({"error": error}, status_code, headers)
 
 
 class RequestContextMiddleware:
@@ -63,6 +71,6 @@ class RequestContextMiddleware:
                 scope["method"],
                 scope["path"],
                 status_code or "no answer",
-                extra={"duration_ms": round((time.perf_counter() - started_at) * 1000)},
+                extra={DURATION: round((time.perf_counter() - started_at) * 1000)},
             )
             current_request_id.reset(token)

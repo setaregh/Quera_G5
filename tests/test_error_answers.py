@@ -4,23 +4,26 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import AsyncIterator, Callable
+import traceback
+from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 
-import asyncpg
 import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
-from pydantic import SecretStr
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.core import errors
-from app.core.config import WebSettings
-from app.core.logging import JsonFormatter
+from app.core.background import BackgroundWork
+from app.core.config import Environment, load_web_settings
+from app.core.logging import JsonFormatter, configure_logging
 from app.core.schemas import RequestSchema
+from app.db.engine import create_database
+from app.dependencies import Resources, provide
 from app.main import create_app
+from tests.web import browser
 
 PRIVATE = "my phone number is 0912"
 
@@ -31,12 +34,9 @@ class LoginRequest(RequestSchema):
 
 
 @pytest.fixture
-def app() -> FastAPI:
+def app(required_settings: None) -> FastAPI:
     """The real application without its database, plus one route for each kind of failure."""
-    settings = WebSettings(
-        _env_file=None, db_password=SecretStr("x" * 16), jwt_secret=SecretStr("x" * 32)
-    )
-    app = create_app(settings)
+    app = create_app(load_web_settings(env_file=None))
 
     def failing_route(path: str, error: Exception) -> None:
         async def route() -> None:
@@ -47,11 +47,7 @@ def app() -> FastAPI:
     failing_route("/bug", RuntimeError("a bug"))
     failing_route("/stale", StaleDataError())
     failing_route("/pool", PoolTimeoutError())
-    failing_route("/offline", ConnectionRefusedError())
-    failing_route("/no-answer", TimeoutError())
-    failing_route("/full", asyncpg.TooManyConnectionsError())
-    failing_route("/starting", asyncpg.CannotConnectNowError())
-    failing_route("/driver-bug", asyncpg.InvalidPasswordError())
+    failing_route("/own-timeout", TimeoutError())
     for name in ("Unauthorized", "Forbidden", "NotFound", "Conflict", "Unavailable"):
         failing_route(f"/{name}", getattr(errors, f"{name}Error")("some_code", "Some text."))
 
@@ -71,8 +67,7 @@ def app() -> FastAPI:
 
 @pytest.fixture
 async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with browser(app) as client:
         yield client
 
 
@@ -86,11 +81,7 @@ async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
         ("/Unavailable", 503, "some_code"),
         ("/stale", 409, "outdated_version"),
         ("/pool", 503, "busy"),
-        ("/offline", 503, "database_unavailable"),
-        ("/no-answer", 503, "database_unavailable"),
-        ("/full", 503, "database_unavailable"),
-        ("/starting", 503, "database_unavailable"),
-        ("/driver-bug", 500, "internal_error"),
+        ("/own-timeout", 500, "internal_error"),
         ("/bug", 500, "internal_error"),
         ("/no-such-address", 404, "not_found"),
         ("/login", 405, "method_not_allowed"),
@@ -106,6 +97,24 @@ async def test_every_error_has_the_same_shape(
     assert set(error) == {"code", "message", "request_id"}
     assert error["request_id"] == answer.headers["X-Request-ID"]
     assert ("Retry-After" in answer.headers) == (status == 503)
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "no-such-host.invalid"])
+async def test_health_answers_503_without_a_database(
+    monkeypatch: pytest.MonkeyPatch, required_settings: None, host: str
+) -> None:
+    monkeypatch.setenv("DB_HOST", host)
+    monkeypatch.setenv("DB_PORT", "1")
+    settings = load_web_settings(env_file=None)
+    app, database = create_app(settings), create_database(settings)
+    provide(app, Resources(settings, database, BackgroundWork()))
+
+    async with browser(app) as client:
+        answer = await client.get("/api/health")
+    await database.close()
+
+    assert (answer.status_code, answer.json()["error"]["code"]) == (503, "database_unavailable")
+    assert host not in answer.text
 
 
 async def test_request_id_is_new_each_time_and_never_taken_from_the_browser(
@@ -151,8 +160,7 @@ async def test_error_in_the_middle_of_a_stream_ends_it_without_the_reason(
     with pytest.raises(RuntimeError, match="cut off") as caught:
         await client.get("/stream")
 
-    assert PRIVATE not in str(caught.value)
-    assert caught.value.__suppress_context__
+    assert PRIVATE not in "".join(traceback.format_exception(caught.value))
 
 
 # The log
@@ -191,11 +199,79 @@ def test_log_leaves_out_text_that_quotes_data(make: Callable[[], Exception]) -> 
     assert "ValidationError" in line["error"]
 
 
-def test_log_keeps_our_own_text_and_the_line_of_code() -> None:
-    line = log_line(RuntimeError("a bug"))
+def test_log_leaves_out_the_text_of_unknown_libraries() -> None:
+    """For example of an AI client, whose errors quote the prompt."""
 
-    assert "RuntimeError: a bug" in line["error"]
+    class ClientError(Exception):
+        pass
+
+    line = log_line(ClientError(PRIVATE))
+
+    assert PRIVATE not in json.dumps(line)
+    assert "ClientError" in line["error"]
     assert "test_error_answers.py" in line["error"]
+
+
+def test_log_keeps_the_text_of_our_own_errors() -> None:
+    line = log_line(errors.ConflictError("case_closed", "The case is already closed."))
+
+    assert "ConflictError: The case is already closed." in line["error"]
+
+
+def test_log_shows_every_error_of_a_group() -> None:
+    line = log_line(ExceptionGroup("two tasks", [KeyError("one"), ZeroDivisionError()]))
+
+    assert "KeyError" in line["error"]
+    assert "ZeroDivisionError" in line["error"]
+
+
+def test_log_survives_an_error_taken_out_of_its_group() -> None:
+    """The group is then the context of an error that it contains."""
+    try:
+        raise ExceptionGroup("tasks", [KeyError(PRIVATE)])
+    except ExceptionGroup as group:
+        try:
+            raise group.exceptions[0]
+        except KeyError as error:
+            line = log_line(error)
+
+    assert line["error"].count("KeyError") >= 1
+    assert "ExceptionGroup" in line["error"]
+    assert PRIVATE not in line["error"]
+
+
+@pytest.fixture
+def restored_loggers() -> Iterator[None]:
+    ours, access = logging.getLogger("app"), logging.getLogger("uvicorn.access")
+    before = ours.handlers, ours.level, access.disabled
+    yield
+    ours.handlers, ours.level, access.disabled = before
+
+
+@pytest.mark.usefixtures("restored_loggers")
+def test_production_log_is_set_up_to_protect_data(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging(Environment.PRODUCTION)
+
+    try:
+        raise ValueError(PRIVATE)
+    except ValueError:
+        logging.getLogger("app.test").exception("Failed")
+
+    (line,) = capsys.readouterr().out.splitlines()
+    assert json.loads(line)["message"] == "Failed"
+    assert PRIVATE not in line
+    assert logging.getLogger("uvicorn.access").disabled, "it would write query strings"
+
+
+async def test_log_line_of_a_request_has_its_duration(
+    client: httpx.AsyncClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="app")
+    await client.get("/no-such-address")
+
+    line = json.loads(JsonFormatter().format(caplog.records[-1]))
+    assert line["message"] == "GET /no-such-address 404"
+    assert line["duration_ms"] >= 0
 
 
 def test_log_line_stays_one_line() -> None:

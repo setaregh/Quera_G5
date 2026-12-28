@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     CheckConstraint,
-    ForeignKey,
     ForeignKeyConstraint,
     Index,
     Sequence,
@@ -16,10 +15,20 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, HasCreatedAt, HasId, HasUpdatedAt, TextEnum, one_of
-from app.db.enums import RESERVATION_EVENTS, CaseStatus, CloseOutcome, EventType
+from app.db.base import (
+    Base,
+    HasCreatedAt,
+    HasId,
+    HasUpdatedAt,
+    HasVersion,
+    TextEnum,
+    one_of,
+    references,
+    related,
+)
+from app.db.enums import CaseStatus, CloseOutcome, EventType
 
 if TYPE_CHECKING:
     from app.models.assistant import Summary
@@ -31,8 +40,10 @@ if TYPE_CHECKING:
 
 Sequence("case_code_seq", start=101, metadata=Base.metadata)
 
+RESERVATION_EVENTS = (EventType.RESERVED, EventType.RESERVATION_CANCELLED, EventType.DELIVERED)
 
-class Case(HasId, HasCreatedAt, HasUpdatedAt, Base):
+
+class Case(HasId, HasVersion, HasCreatedAt, HasUpdatedAt, Base):
     __tablename__ = "cases"
     __table_args__ = (
         UniqueConstraint("tracking_code"),
@@ -60,43 +71,35 @@ class Case(HasId, HasCreatedAt, HasUpdatedAt, Base):
     tracking_code: Mapped[str] = mapped_column(
         server_default=text("'C-' || nextval('case_code_seq')")
     )
-    trip_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("trips.id", ondelete="RESTRICT"))
+    trip_id: Mapped[uuid.UUID] = mapped_column(references("trips.id"))
     item_type: Mapped[str]
     status: Mapped[CaseStatus] = mapped_column(
         TextEnum(CaseStatus), server_default=CaseStatus.ASSISTANT
     )
-    assigned_operator_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="RESTRICT")
-    )
-    # SQLAlchemy raises this on every change, so a browser can recognise an outdated response.
-    version: Mapped[int] = mapped_column(server_default=text("1"))
+    assigned_operator_id: Mapped[uuid.UUID | None] = mapped_column(references("users.id"))
     last_message_seq: Mapped[int] = mapped_column(server_default=text("0"))
     close_outcome: Mapped[CloseOutcome | None] = mapped_column(TextEnum(CloseOutcome))
     close_reason: Mapped[str | None]
     closed_at: Mapped[datetime | None]
 
-    __mapper_args__: dict[str, Any] = {  # noqa: RUF012
-        "eager_defaults": True,
-        "version_id_col": version,
-    }
+    def next_message_seq(self) -> int:
+        """Take the next position in the chat for a new message. Lock the case first."""
+        self.last_message_seq += 1
+        return self.last_message_seq
 
-    trip: Mapped[Trip] = relationship(back_populates="cases", lazy="raise")
-    assigned_operator: Mapped[User | None] = relationship(lazy="raise")
-    messages: Mapped[list[Message]] = relationship(
-        back_populates="case", order_by="Message.seq", lazy="raise"
+    trip: Mapped[Trip] = related(back_populates="cases")
+    assigned_operator: Mapped[User | None] = related()
+    messages: Mapped[list[Message]] = related(back_populates="case", order_by="Message.seq")
+    notes: Mapped[list[InternalNote]] = related(
+        back_populates="case", order_by="InternalNote.created_at"
     )
-    notes: Mapped[list[InternalNote]] = relationship(
-        back_populates="case", order_by="InternalNote.created_at", lazy="raise"
+    events: Mapped[list[CaseEvent]] = related(
+        back_populates="case", order_by="(CaseEvent.created_at, CaseEvent.id)"
     )
-    events: Mapped[list[CaseEvent]] = relationship(
-        back_populates="case", order_by="(CaseEvent.created_at, CaseEvent.id)", lazy="raise"
+    reservations: Mapped[list[Reservation]] = related(
+        back_populates="case", order_by="Reservation.reserved_at"
     )
-    reservations: Mapped[list[Reservation]] = relationship(
-        back_populates="case", order_by="Reservation.reserved_at", lazy="raise"
-    )
-    summaries: Mapped[list[Summary]] = relationship(
-        back_populates="case", order_by="Summary.created_at", lazy="raise"
-    )
+    summaries: Mapped[list[Summary]] = related(back_populates="case", order_by="Summary.created_at")
 
 
 class CaseEvent(HasId, Base):
@@ -148,33 +151,24 @@ class CaseEvent(HasId, Base):
     )
 
     event_type: Mapped[EventType] = mapped_column(TextEnum(EventType))
-    actor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    actor_id: Mapped[uuid.UUID] = mapped_column(references("users.id"))
     client_action_id: Mapped[uuid.UUID]
-    case_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("cases.id", ondelete="RESTRICT"))
+    case_id: Mapped[uuid.UUID | None] = mapped_column(references("cases.id"))
     reservation_id: Mapped[uuid.UUID | None]
-    to_operator_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="RESTRICT")
-    )
-    item_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("found_items.id", ondelete="RESTRICT")
-    )
-    target_item_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("found_items.id", ondelete="RESTRICT")
-    )
+    to_operator_id: Mapped[uuid.UUID | None] = mapped_column(references("users.id"))
+    item_id: Mapped[uuid.UUID | None] = mapped_column(references("found_items.id"))
+    target_item_id: Mapped[uuid.UUID | None] = mapped_column(references("found_items.id"))
     reason: Mapped[str | None]
     # now() is when the transaction started. An event that waited for a lock needs the real time.
     created_at: Mapped[datetime] = mapped_column(server_default=func.clock_timestamp())
 
-    case: Mapped[Case | None] = relationship(back_populates="events", lazy="raise")
-    actor: Mapped[User] = relationship(foreign_keys=[actor_id], lazy="raise")
-    to_operator: Mapped[User | None] = relationship(foreign_keys=[to_operator_id], lazy="raise")
-    item: Mapped[FoundItem | None] = relationship(foreign_keys=[item_id], lazy="raise")
-    target_item: Mapped[FoundItem | None] = relationship(
-        foreign_keys=[target_item_id], lazy="raise"
-    )
-    reservation: Mapped[Reservation | None] = relationship(
-        primaryjoin="foreign(CaseEvent.reservation_id) == Reservation.id",
-        lazy="raise",
+    case: Mapped[Case | None] = related(back_populates="events")
+    actor: Mapped[User] = related(foreign_keys=[actor_id])
+    to_operator: Mapped[User | None] = related(foreign_keys=[to_operator_id])
+    item: Mapped[FoundItem | None] = related(foreign_keys=[item_id])
+    target_item: Mapped[FoundItem | None] = related(foreign_keys=[target_item_id])
+    reservation: Mapped[Reservation | None] = related(
+        primaryjoin="foreign(CaseEvent.reservation_id) == Reservation.id"
     )
 
 
@@ -187,10 +181,10 @@ class InternalNote(HasId, HasCreatedAt, Base):
         Index(None, "case_id", "created_at"),
     )
 
-    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cases.id", ondelete="RESTRICT"))
-    author_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    case_id: Mapped[uuid.UUID] = mapped_column(references("cases.id"))
+    author_id: Mapped[uuid.UUID] = mapped_column(references("users.id"))
     client_note_id: Mapped[uuid.UUID]
     content: Mapped[str]
 
-    case: Mapped[Case] = relationship(back_populates="notes", lazy="raise")
-    author: Mapped[User] = relationship(lazy="raise")
+    case: Mapped[Case] = related(back_populates="notes")
+    author: Mapped[User] = related()

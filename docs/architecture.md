@@ -28,14 +28,18 @@ flowchart LR
 
 | Part | Job | State |
 |---|---|---|
+| `backend/app/main.py`, `dependencies.py`, `error_handlers.py` | Put the parts together for the web | Built |
+| `backend/app/db/` | Connections, locks, leases, startup checks | Built |
 | `backend/app/core/` | Settings, errors, log, background work, password hashing | Built |
-| `backend/app/db/` | Connections, sessions, locks, leases, startup checks | Built |
 | `backend/app/models/` | The 12 tables | Built |
 | `migrations/` | The schema, its rules and rights, and the test data | Built |
 | `scripts/` | Reset, backup, restore, integrity check | Built |
 | `modules/health/` | A small example, and the health check | Built |
 | Modules for login, trips, cases, chat, items, reservations and the assistant | The features | Not built yet |
 | `frontend/` | The pages | Not built yet |
+
+Each part uses only parts below it: features use `db` and `core`, `db` uses `core`, and `core` uses
+neither. Scripts and migrations use `db` and `core` as well.
 
 ## The path of a change
 

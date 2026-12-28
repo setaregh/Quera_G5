@@ -7,17 +7,15 @@ Refuses to run outside development or against a database on another machine, and
 
 import asyncio
 
-import asyncpg
 from alembic import command
-from alembic.config import Config
-from sqlalchemy import URL, NullPool, text
-from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy import URL, text
 
 from app.core.admin_settings import AdminSettings, load_admin_settings
-from app.core.config import PROJECT_ROOT, ConfigurationError, Environment
-from migrations.seed import SeedError, seed
-from scripts.container import LOCAL_HOSTS
+from app.core.cli import CommandError, run_command
+from app.core.config import Environment
+from app.db.connection import connect
+from app.db.schema import alembic_config
+from migrations.seed import seed
 
 # Works even when the database was left by a migration that this branch does not have, which
 # "alembic downgrade" cannot undo.
@@ -38,15 +36,11 @@ DROP_ALL_OBJECTS = """
 """
 
 
-class ResetRefusedError(Exception):
-    """Nothing was deleted."""
-
-
 def check_allowed(settings: AdminSettings) -> None:
     if settings.app_env is not Environment.DEVELOPMENT:
-        raise ResetRefusedError(f"Reset works only in development, not in {settings.app_env}.")
-    if settings.db_host not in LOCAL_HOSTS:
-        raise ResetRefusedError(
+        raise CommandError(f"Reset works only in development, not in {settings.app_env}.")
+    if not settings.database_is_local:
+        raise CommandError(
             f"Reset works only for a database on this machine, not on {settings.db_host}."
         )
 
@@ -59,54 +53,29 @@ def confirm(database: str) -> None:
     except EOFError:
         answer = ""
     if answer.strip() != database:
-        raise ResetRefusedError("Cancelled. Nothing was deleted.")
+        raise CommandError("Cancelled. Nothing was deleted.")
 
 
 async def remove_everything(url: URL) -> None:
     """Drop every table, sequence and function, in one transaction."""
-    engine = create_async_engine(url, poolclass=NullPool)
-    try:
-        async with engine.begin() as connection:
-            await connection.execute(text(DROP_ALL_OBJECTS))
-    except OSError:
-        raise ResetRefusedError(
-            "The database is not reachable. Run: docker compose up -d --wait"
-        ) from None
-    except DBAPIError as error:
-        if isinstance(getattr(error.orig, "__cause__", None), asyncpg.LockNotAvailableError):
-            raise ResetRefusedError(
-                "Another program is using the database. Stop the backend and any open "
-                "transaction, then try again. Nothing was deleted."
-            ) from None
-        raise
-    finally:
-        await engine.dispose()
+    async with connect(url) as connection, connection.begin():
+        await connection.execute(text(DROP_ALL_OBJECTS))
 
 
-def migrate(database: str) -> None:
-    config = Config(PROJECT_ROOT / "alembic.ini")
-    config.attributes["database_name"] = database
-    command.upgrade(config, "head")
-
-
-def reset(settings: AdminSettings, database: str) -> None:
-    check_allowed(settings)
-    url = settings.migrator_url(database)
+def rebuild(settings: AdminSettings) -> None:
+    url = settings.migrator_url()
     asyncio.run(remove_everything(url))
-    migrate(database)
-    asyncio.run(seed(url, settings.app_env))
+    command.upgrade(alembic_config(url), "head")
+    asyncio.run(seed(settings))
 
 
 def main() -> None:
-    try:
-        settings = load_admin_settings()
-        check_allowed(settings)
-        confirm(settings.db_name)
-        reset(settings, settings.db_name)
-    except (ConfigurationError, ResetRefusedError, SeedError) as error:
-        raise SystemExit(str(error)) from None
+    settings = load_admin_settings()
+    check_allowed(settings)
+    confirm(settings.db_name)
+    rebuild(settings)
     print("Done. The database is empty except for the test data.")
 
 
 if __name__ == "__main__":
-    main()
+    run_command(main)

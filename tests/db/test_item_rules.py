@@ -12,7 +12,7 @@ import pytest
 from tests.db.records import FOUND_AT, Records, race, refused_by
 
 if TYPE_CHECKING:
-    from tests.db.conftest import Connect, Connection
+    from tests.db.connections import Connect, Connection
 
 ONE_LIVE = "uq_reservations_one_live_per_item"
 NOT_MERGED = "fk_reservations_live_item_unmerged"

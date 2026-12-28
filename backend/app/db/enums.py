@@ -52,9 +52,6 @@ class EventType(StrEnum):
     ITEMS_MERGED = "items_merged"
 
 
-RESERVATION_EVENTS = (EventType.RESERVED, EventType.RESERVATION_CANCELLED, EventType.DELIVERED)
-
-
 class SenderType(StrEnum):
     PASSENGER = "passenger"
     OPERATOR = "operator"

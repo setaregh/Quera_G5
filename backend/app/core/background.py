@@ -2,11 +2,8 @@
 
 import asyncio
 import logging
-import uuid
 from collections.abc import Coroutine
-from typing import Annotated, Any, cast
-
-from fastapi import Depends, Request
+from typing import Any
 
 from app.core.errors import UnavailableError
 
@@ -24,8 +21,6 @@ class BackgroundWork:
     """
 
     def __init__(self, stop_seconds: float = STOP_SECONDS) -> None:
-        # Marks this process as the owner of the AI runs it starts
-        self.worker_id = uuid.uuid4()
         self._stop_seconds = stop_seconds
         self._stopping = False
         # asyncio itself keeps only weak references, so a task could vanish while it runs.
@@ -57,10 +52,3 @@ class BackgroundWork:
         self._tasks.discard(task)
         if not task.cancelled() and (error := task.exception()) is not None:
             logger.error("Background work failed: %s", task.get_name(), exc_info=error)
-
-
-def get_background(request: Request) -> BackgroundWork:
-    return cast("BackgroundWork", request.app.state.background)
-
-
-BackgroundDep = Annotated[BackgroundWork, Depends(get_background)]

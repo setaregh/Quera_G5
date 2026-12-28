@@ -9,16 +9,15 @@ from typing import TYPE_CHECKING
 from sqlalchemy import (
     CheckConstraint,
     Computed,
-    ForeignKey,
     ForeignKeyConstraint,
     Index,
     UniqueConstraint,
     func,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, HasId, TextEnum, one_of
+from app.db.base import Base, HasId, TextEnum, one_of, references, related
 from app.db.enums import ReservationStatus
 
 if TYPE_CHECKING:
@@ -61,29 +60,25 @@ class Reservation(HasId, Base):
         Index(None, "ended_by_id"),
     )
 
-    item_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("found_items.id", ondelete="RESTRICT"))
-    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cases.id", ondelete="RESTRICT"))
+    item_id: Mapped[uuid.UUID] = mapped_column(references("found_items.id"))
+    case_id: Mapped[uuid.UUID] = mapped_column(references("cases.id"))
     status: Mapped[ReservationStatus] = mapped_column(
         TextEnum(ReservationStatus), server_default=ReservationStatus.ACTIVE
     )
     reserve_reason: Mapped[str]
-    reserved_by_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    reserved_by_id: Mapped[uuid.UUID] = mapped_column(references("users.id"))
     reserved_at: Mapped[datetime] = mapped_column(server_default=func.now())
     cancel_reason: Mapped[str | None]
-    ended_by_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="RESTRICT")
-    )
+    ended_by_id: Mapped[uuid.UUID | None] = mapped_column(references("users.id"))
     ended_at: Mapped[datetime | None]
-    # False while live, empty once cancelled. Exists only for the foreign key above.
+    # Exists only for the foreign key above.
     live_item_is_merged: Mapped[bool | None] = mapped_column(
         Computed("CASE WHEN status <> 'cancelled' THEN false END", persisted=True)
     )
 
-    item: Mapped[FoundItem] = relationship(
-        primaryjoin="foreign(Reservation.item_id) == FoundItem.id",
-        back_populates="reservations",
-        lazy="raise",
+    item: Mapped[FoundItem] = related(
+        primaryjoin="foreign(Reservation.item_id) == FoundItem.id", back_populates="reservations"
     )
-    case: Mapped[Case] = relationship(back_populates="reservations", lazy="raise")
-    reserved_by: Mapped[User] = relationship(foreign_keys=[reserved_by_id], lazy="raise")
-    ended_by: Mapped[User | None] = relationship(foreign_keys=[ended_by_id], lazy="raise")
+    case: Mapped[Case] = related(back_populates="reservations")
+    reserved_by: Mapped[User] = related(foreign_keys=[reserved_by_id])
+    ended_by: Mapped[User | None] = related(foreign_keys=[ended_by_id])

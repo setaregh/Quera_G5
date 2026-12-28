@@ -4,11 +4,15 @@
 in use. ``message`` is for developers. Never put personal data in either.
 """
 
+from collections.abc import Mapping
+from typing import ClassVar
+
 
 class AppError(Exception):
     """Base class. Raise one of the classes below."""
 
     status_code = 500
+    headers: ClassVar[Mapping[str, str]] = {}
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -44,3 +48,4 @@ class UnavailableError(AppError):
     """A temporary problem. The same request may work in a moment."""
 
     status_code = 503
+    headers: ClassVar[Mapping[str, str]] = {"Retry-After": "1"}

@@ -109,7 +109,3 @@ async def test_running_task_is_not_garbage_collected() -> None:
     assert ended == []
     await background.stop()
     assert ended == ["ended"]
-
-
-def test_each_process_has_its_own_worker_id() -> None:
-    assert BackgroundWork().worker_id != BackgroundWork().worker_id

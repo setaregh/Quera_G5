@@ -6,13 +6,12 @@ import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
-import asyncpg
 import pytest
-from sqlalchemy import URL
 
-from app.core.config import Environment
+from app.core.admin_settings import AdminSettings
+from app.core.cli import CommandError
 from migrations.seed import seed
-from scripts.check_integrity import CHECKS, CheckFailedError, Finding, find_problems, report
+from scripts.check_integrity import CHECKS, Finding, check, report
 from tests.db.records import Records
 
 CLOSED_AT = datetime(2026, 1, 6, tzinfo=UTC)
@@ -57,6 +56,14 @@ async def reply_without_run(records: Records) -> uuid.UUID:
     return reply
 
 
+async def forgotten_reply(records: Records) -> uuid.UUID:
+    return await records.reply(await records.case())
+
+
+async def forgotten_summary(records: Records) -> uuid.UUID:
+    return await records.summary(await records.case())
+
+
 async def case_of_passenger(records: Records) -> uuid.UUID:
     return await records.case(assigned_operator_id=await records.user("passenger"))
 
@@ -76,6 +83,8 @@ BROKEN: dict[Broken, str] = {
     closed_case_with_item: "Closed case that still holds an item",
     delivered_without_item: "Case closed as delivered, although nothing was delivered",
     forgotten_run: "AI run without a worker that nothing has ended",
+    forgotten_reply: "Reply that waits for an AI run that has ended",
+    forgotten_summary: "Summary that waits for an AI run that has ended",
     reply_of_failed_run: "Complete reply whose AI run did not succeed",
     reply_without_run: "Complete reply whose AI run did not succeed",
     case_of_passenger: "Case assigned to someone who is not an operator",
@@ -85,24 +94,24 @@ BROKEN: dict[Broken, str] = {
 
 @pytest.mark.parametrize("break_it", BROKEN, ids=lambda broken: broken.__name__)
 async def test_problem_is_found(
-    records: Records, database_url: Callable[[str], URL], break_it: Broken
+    records: Records, admin_settings: AdminSettings, break_it: Broken
 ) -> None:
     row_id = await break_it(records)
 
-    findings = await find_problems(database_url("app_readonly"))
+    findings = await check(admin_settings)
 
     assert findings == [Finding(BROKEN[break_it], [str(row_id)])]
 
 
 def test_every_check_has_a_test() -> None:
-    assert {check.problem for check in CHECKS} == set(BROKEN.values())
+    assert CHECKS.keys() == set(BROKEN.values())
 
 
 async def test_healthy_data_has_no_findings(
-    records: Records, database_url: Callable[[str], URL]
+    records: Records, admin_settings: AdminSettings
 ) -> None:
     """Includes one click that caused two events but only one message."""
-    await seed(database_url("app_migrator"), Environment.TEST)
+    await seed(admin_settings)
     case, actor, click = await records.case(), await records.user(), uuid.uuid4()
     reservation = await records.reservation(await records.item(), case)
     await records.end_reservation(reservation, "delivered")
@@ -113,24 +122,14 @@ async def test_healthy_data_has_no_findings(
     await records.message(case, sender_type="system", event_id=delivered)
     await records.run()  # a reply that is being written right now
 
-    assert await find_problems(database_url("app_readonly")) == []
+    assert await check(admin_settings) == []
 
 
-async def test_check_that_cannot_run_is_not_a_success(database_url: Callable[[str], URL]) -> None:
-    url = database_url("app_readonly")
-
-    with pytest.raises(CheckFailedError, match="Cannot connect"):
-        await find_problems(url.set(database="no_such_database"))
-    with pytest.raises(CheckFailedError, match="no tables"):
-        await find_problems(url.set(database="postgres"))
-
-
-async def test_check_cannot_change_anything(connect: Callable[[str], Awaitable[object]]) -> None:
-    connection = await connect("app_readonly")
-    assert isinstance(connection, asyncpg.Connection)
-
-    with pytest.raises(asyncpg.ReadOnlySQLTransactionError):
-        await connection.execute("UPDATE cases SET item_type = 'phone'")
+async def test_check_that_cannot_run_is_not_a_success(admin_settings: AdminSettings) -> None:
+    with pytest.raises(CommandError, match="does not exist"):
+        await check(admin_settings.for_database("no_such_database"))
+    with pytest.raises(CommandError, match="no tables yet"):
+        await check(admin_settings.for_database("postgres"))
 
 
 def test_report_names_the_problem_and_shortens_long_lists() -> None:

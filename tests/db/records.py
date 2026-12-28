@@ -17,8 +17,10 @@ from typing import TYPE_CHECKING, cast
 import asyncpg
 import pytest
 
+from tests.db.connections import until_blocks
+
 if TYPE_CHECKING:
-    from tests.db.conftest import Connection
+    from tests.db.connections import Connection
 
 FOUND_AT = datetime(2026, 1, 5, 20, 5, tzinfo=UTC)
 
@@ -246,22 +248,7 @@ async def race(
 
     waiting = asyncio.create_task(run_second())
     try:
-        await until_blocked(first, second, waiting)
+        await until_blocks(first, waiting)
     finally:
         await transaction.commit()
     await waiting
-
-
-async def until_blocked(
-    observer: Connection, blocked: Connection, task: asyncio.Task[None]
-) -> None:
-    """Return as soon as PostgreSQL reports that the second connection waits for a lock."""
-    for _ in range(500):
-        if await observer.fetchval(
-            "SELECT cardinality(pg_blocking_pids($1)) > 0", blocked.get_server_pid()
-        ):
-            return
-        if task.done():
-            break
-        await asyncio.sleep(0.01)
-    pytest.fail("The two transactions never overlapped, so this test proves nothing.")

@@ -10,10 +10,11 @@ import pytest
 from sqlalchemy import inspect, select
 from sqlalchemy.exc import InvalidRequestError, StatementError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import RelationshipDirection, selectinload
 from sqlalchemy.orm.exc import StaleDataError
 
 from app import models
+from app.db.engine import Database
 from app.db.enums import (
     CaseStatus,
     EventType,
@@ -38,7 +39,7 @@ from app.models import (
 )
 
 if TYPE_CHECKING:
-    from tests.db.conftest import EngineFor
+    from tests.db.connections import EngineFor
 
 pytestmark = pytest.mark.usefixtures("tables")
 
@@ -51,8 +52,8 @@ ALL_RELATIONSHIPS = [
 
 
 @pytest.fixture
-def web_session(engine_for: EngineFor) -> async_sessionmaker[AsyncSession]:
-    return async_sessionmaker(engine_for("app_user"), expire_on_commit=False)
+def web_session(database: Database) -> async_sessionmaker[AsyncSession]:
+    return database.request_sessions
 
 
 @pytest.fixture
@@ -146,18 +147,21 @@ async def everything(case: Case, web_session: async_sessionmaker[AsyncSession]) 
 
 @pytest.mark.usefixtures("everything")
 @pytest.mark.parametrize(("model_name", "relationship"), ALL_RELATIONSHIPS)
-async def test_every_relationship_loads(
+async def test_every_relationship_loads_only_when_asked_for(
     web_session: async_sessionmaker[AsyncSession], model_name: str, relationship: str
 ) -> None:
+    """Async code cannot load it on first use, so forgetting to must be a clear error."""
     model = getattr(models, model_name)
 
-    async with web_session() as session:
-        query = select(model).options(selectinload(getattr(model, relationship)))
-        rows = (await session.scalars(query)).all()
+    async with web_session.begin() as session:
+        forgotten = (await session.scalars(select(model).limit(1))).one()
+        with pytest.raises(InvalidRequestError, match="lazy='raise'"):
+            getattr(forgotten, relationship)
 
-    assert rows
-    for row in rows:
-        getattr(row, relationship)
+    async with web_session.begin() as session:
+        query = select(model).options(selectinload(getattr(model, relationship)))
+        for row in (await session.scalars(query)).all():
+            getattr(row, relationship)
 
 
 @pytest.mark.usefixtures("everything")
@@ -169,7 +173,7 @@ async def test_related_rows_are_the_right_ones(
         selectinload(Case.reservations).selectinload(Reservation.item),
         selectinload(Case.events).selectinload(CaseEvent.reservation),
     ]
-    async with web_session() as session:
+    async with web_session.begin() as session:
         loaded = await session.get_one(Case, case.id, options=options)
 
     question, answer = loaded.messages
@@ -205,32 +209,33 @@ async def test_change_raises_version_and_reads_values_back(
 async def test_outdated_copy_cannot_overwrite_a_newer_one(
     web_session: async_sessionmaker[AsyncSession], case: Case
 ) -> None:
-    async with web_session() as first, web_session() as second:
-        old_copy = await first.get_one(Case, case.id)
-        new_copy = await second.get_one(Case, case.id)
-        new_copy.item_type = "phone"
-        await second.commit()
+    async with web_session.begin() as session:
+        old_copy = await session.get_one(Case, case.id)
+    async with web_session.begin() as session:
+        (await session.get_one(Case, case.id)).item_type = "phone"
 
-        old_copy.item_type = "wallet"
-        with pytest.raises(StaleDataError):
-            await first.commit()
+    async def save_the_old_copy() -> None:
+        async with web_session.begin() as session:
+            session.add(old_copy)
+            old_copy.item_type = "wallet"
+
+    with pytest.raises(StaleDataError):
+        await save_the_old_copy()
 
 
-async def test_forgotten_relationship_gives_a_clear_error(
-    web_session: async_sessionmaker[AsyncSession], case: Case
-) -> None:
-    async with web_session() as session:
-        loaded = await session.get_one(Case, case.id)
-
-        with pytest.raises(InvalidRequestError, match="lazy='raise'"):
-            _ = loaded.trip
+def test_relationships_follow_the_column_with_their_name() -> None:
+    """A copied line could otherwise show the wrong person or item."""
+    for name, key in (parameter.values for parameter in ALL_RELATIONSHIPS):
+        relationship = inspect(getattr(models, str(name))).relationships[str(key)]
+        if relationship.direction is RelationshipDirection.MANYTOONE:
+            assert [column.name for column in relationship.local_columns] == [f"{key}_id"]
 
 
 @pytest.mark.usefixtures("everything")
 async def test_protected_columns_are_never_loaded(
     web_session: async_sessionmaker[AsyncSession],
 ) -> None:
-    async with web_session() as session:
+    async with web_session.begin() as session:
         user = (await session.scalars(select(User).limit(1))).one()
         report = (await session.scalars(select(DriverReport))).one()
 
@@ -243,6 +248,6 @@ async def test_protected_columns_are_never_loaded(
 async def test_unknown_status_is_refused_before_it_reaches_the_database(
     web_session: async_sessionmaker[AsyncSession], case: Case
 ) -> None:
-    async with web_session() as session:
+    async with web_session.begin() as session:
         with pytest.raises(StatementError, match="'finished' is not a valid CaseStatus"):
             await session.scalars(select(Case).where(Case.status == "finished"))

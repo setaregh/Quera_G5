@@ -1,11 +1,10 @@
 -- Runs once, as the postgres superuser, when the data volume is empty.
--- Creates the four application roles, the application database and the test database.
 
 -- A failed CREATE ROLE would otherwise write its password to the server log.
 SET log_min_error_statement = 'panic';
 
 \getenv db_name DB_NAME
-\set test_db_name :db_name _test
+\set test_db_name lost_items_test
 \getenv migrator_password DB_MIGRATOR_PASSWORD
 \getenv app_password DB_PASSWORD
 \getenv readonly_password DB_READONLY_PASSWORD
@@ -14,7 +13,7 @@ SET log_min_error_statement = 'panic';
 CREATE ROLE app_migrator LOGIN PASSWORD :'migrator_password'
     NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5;
 
--- The running web process: 10 connections per worker, up to 4 workers during a restart, 5 spare.
+-- The running web process. When it starts, it checks that the limit is enough for its workers.
 CREATE ROLE app_user LOGIN PASSWORD :'app_password'
     NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 45;
 
