@@ -4,8 +4,8 @@ A web application for tracking items left behind after a ride. Passengers report
 chat, an assistant asks follow-up questions, and support operators match the report with what
 drivers have found.
 
-**Status:** project setup and the database container. Tables, API features and the frontend are not
-built yet.
+**Status:** project setup, the database and its tables. API features and the frontend are not built
+yet.
 
 ## Requirements
 
@@ -42,7 +42,13 @@ Run these from the repository root.
    docker compose up -d --wait
    ```
 
-5. Start the backend:
+5. Create the tables:
+
+   ```bash
+   uv run alembic upgrade head
+   ```
+
+6. Start the backend:
 
    ```bash
    uv run uvicorn --factory app.main:create_app --reload
@@ -65,5 +71,6 @@ run `uv run pytest -m "not db"` for the rest.
 
 ## Documentation
 
-- [Development guide](docs/development-guide.md): branches, commits, settings, database and
-  packages.
+- [Database](docs/database.md): tables, rules and how to use the models.
+- [Development guide](docs/development-guide.md): branches, commits, settings, migrations
+  and packages.
