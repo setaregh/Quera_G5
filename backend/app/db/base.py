@@ -4,15 +4,15 @@ import uuid
 from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
+from functools import partial
 from typing import Any
 
-from sqlalchemy import DateTime, MetaData, Text, Uuid, func, text
+from sqlalchemy import DateTime, ForeignKey, MetaData, Text, Uuid, func, text
 from sqlalchemy.engine import Dialect
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, declared_attr, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
-# Gives every constraint and index a predictable name, so migrations and error handling can rely
-# on it. Rules that the documentation refers to are named explicitly in the models.
+# Alembic can only change a constraint later if it knows the name.
 NAMING_CONVENTION = {
     "pk": "pk_%(table_name)s",
     "fk": "fk_%(table_name)s_%(column_0_name)s",
@@ -50,6 +50,25 @@ class HasUpdatedAt:
     updated_at: Mapped[datetime] = mapped_column(
         server_default=func.now(), onupdate=func.now(), sort_order=101
     )
+
+
+class HasVersion:
+    """Raised by SQLAlchemy on every change. Saving an outdated copy raises ``StaleDataError``."""
+
+    version: Mapped[int] = mapped_column(server_default=text("1"), sort_order=99)
+
+    @declared_attr.directive
+    def __mapper_args__(cls) -> dict[str, Any]:  # noqa: N805  SQLAlchemy calls it on the class
+        return {**Base.__mapper_args__, "version_id_col": cls.version}
+
+
+def references(column: str) -> ForeignKey:
+    """A link that blocks deleting the row it points to. Nothing in this database is deleted."""
+    return ForeignKey(column, ondelete="RESTRICT")
+
+
+# Async code cannot load a relationship on first use, so forgetting to load one is an error.
+related = partial(relationship, lazy="raise")
 
 
 class TextEnum[E: StrEnum](TypeDecorator[E]):

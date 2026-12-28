@@ -1,31 +1,30 @@
 """Log lines that name the request and never contain personal data.
 
-Database and validation errors quote the data that caused them, such as a chat message. Their text
-is therefore replaced by the facts that help to find the cause. Use ``logging.getLogger(__name__)``
-and pass IDs, never names, message text or tokens.
+Many errors quote the data that caused them, such as a chat message. Only our own errors therefore
+keep their text. Use ``logging.getLogger(__name__)`` and pass IDs, never names, message text or
+tokens.
 """
 
 import json
 import logging
 import sys
 import traceback
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from types import TracebackType
 
 from app.core.config import Environment
-from app.core.request_context import current_request_id
+from app.core.request_context import DURATION, current_request_id
 
 type ExceptionInfo = (
     tuple[type[BaseException], BaseException, TracebackType | None] | tuple[None, None, None]
 )
 
-LIBRARIES_THAT_QUOTE_DATA = ("asyncpg", "sqlalchemy", "pydantic", "pydantic_core", "fastapi")
-
 
 def describe(error: BaseException) -> str:
-    """Name an error. Its own text is left out if it may quote data."""
+    """Name an error. Only our own errors keep their text, because any other may quote data."""
     name = type(error).__name__
-    if type(error).__module__.partition(".")[0] not in LIBRARIES_THAT_QUOTE_DATA:
+    if type(error).__module__.partition(".")[0] == "app":
         return f"{name}: {error}"
     facts = {
         key: getattr(error, key, None) for key in ("sqlstate", "constraint_name", "table_name")
@@ -36,15 +35,22 @@ def describe(error: BaseException) -> str:
 
 def describe_chain(error: BaseException) -> str:
     """The error and what caused it, with the lines of code but without any values."""
-    parts = []
-    current: BaseException | None = error
-    while current is not None:
-        frames = "".join(traceback.format_tb(current.__traceback__)).rstrip()
-        parts.append(f"{describe(current)}\n{frames}".rstrip())
-        current = current.__cause__ or (
-            None if current.__suppress_context__ else current.__context__
-        )
-    return "\ncaused by ".join(parts)
+    seen: set[int] = set()
+
+    def lines(error: BaseException, relation: str = "") -> Iterator[str]:
+        if id(error) in seen:  # an error taken out of a group has that group as its context
+            return
+        seen.add(id(error))
+        yield f"{relation}{describe(error)}"
+        yield from (frame.rstrip() for frame in traceback.format_tb(error.__traceback__))
+        if isinstance(error, BaseExceptionGroup):
+            for inner in error.exceptions:
+                yield from lines(inner, "contains ")
+        cause = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
+        if cause is not None:
+            yield from lines(cause, "caused by ")
+
+    return "\n".join(lines(error))
 
 
 class SafeFormatter(logging.Formatter):
@@ -56,7 +62,7 @@ class TextFormatter(SafeFormatter):
     """For people, in development."""
 
     def format(self, record: logging.LogRecord) -> str:
-        duration = getattr(record, "duration_ms", None)
+        duration = getattr(record, DURATION, None)
         record.suffix = "".join(
             (
                 f" in {duration} ms" if duration is not None else "",
@@ -77,8 +83,8 @@ class JsonFormatter(SafeFormatter):
             "message": record.getMessage(),
             "request_id": current_request_id.get(),
         }
-        if (duration := getattr(record, "duration_ms", None)) is not None:
-            entry["duration_ms"] = duration
+        if (duration := getattr(record, DURATION, None)) is not None:
+            entry[DURATION] = duration
         if record.exc_info:
             entry["error"] = self.formatException(record.exc_info)
         return json.dumps(entry, ensure_ascii=False)

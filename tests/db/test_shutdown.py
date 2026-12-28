@@ -15,17 +15,13 @@ import httpx
 import pytest
 
 from app.core.config import PROJECT_ROOT
+from tests.db.connections import eventually, open_connections
 from tests.db.records import Records
 
 if TYPE_CHECKING:
     from app.core.config import WebSettings
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such signals")
-
-OPEN_CONNECTIONS = """
-    SELECT count(*) FROM pg_stat_activity
-     WHERE application_name LIKE 'lost-items%' AND datname = current_database()
-"""
 
 Process = asyncio.subprocess.Process
 StartServer = Callable[[], Awaitable[tuple[Process, httpx.AsyncClient]]]
@@ -93,7 +89,7 @@ async def test_stopped_server_closes_its_replies(
     run = await records.web.fetchrow("SELECT status, end_reason FROM model_runs")
     assert run is not None
     assert tuple(run) == ("cancelled", "shutdown")
-    assert await records.owner.fetchval(OPEN_CONNECTIONS) == 0
+    assert await open_connections(records.owner) == 0
 
 
 async def test_next_server_ends_the_replies_of_a_killed_one(
@@ -110,11 +106,11 @@ async def test_next_server_ends_the_replies_of_a_killed_one(
 
     await asyncio.sleep(1.1)  # the lease runs out
     await start_server()
-    for _ in range(100):
-        if await records.value("messages", "status", reply) != "streaming":
-            break
-        await asyncio.sleep(0.02)
 
+    async def reply_was_ended() -> bool:
+        return await records.value("messages", "status", reply) != "streaming"
+
+    await eventually(reply_was_ended)
     assert await records.value("messages", "status", reply) == "interrupted"
     assert await records.value("messages", "content", reply) == text
     run = await records.web.fetchrow("SELECT status, end_reason FROM model_runs")

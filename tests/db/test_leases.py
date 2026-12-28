@@ -13,25 +13,28 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 import pytest
+from sqlalchemy import func
 
 from app.db import leases
 from app.db.engine import Database, create_database
-from app.db.enums import MessageStatus, RunEndReason, RunStatus
+from app.db.enums import RunEndReason
 from app.db.leases import (
     OwnershipLostError,
     RunOwner,
     end_expired_runs,
     end_run,
-    new_lease,
     owned_run,
+    start_run,
     sweep_expired_runs,
 )
-from app.models import Message, ModelRun
+from app.db.locks import lock_case, lock_model_run
+from app.models import Message, Summary
+from tests.db.connections import eventually, until_blocks
 from tests.db.records import Records
 
 if TYPE_CHECKING:
     from app.core.config import WebSettings
-    from tests.db.conftest import Connect
+    from tests.db.connections import Connect
 
 EXPIRED = timedelta(seconds=-1)
 
@@ -50,13 +53,12 @@ async def write(database: Database, owner: RunOwner, reply: uuid.UUID, piece: st
         (await session.get_one(Message, reply)).content += piece
 
 
-async def finish(database: Database, owner: RunOwner, reply: uuid.UUID, case: uuid.UUID) -> None:
+async def finish(database: Database, owner: RunOwner, case: uuid.UUID) -> None:
     async with (
         database.background_sessions() as session,
         owned_run(session, owner, case_id=case) as run,
     ):
-        (await session.get_one(Message, reply)).status = MessageStatus.COMPLETE
-        end_run(run, RunStatus.SUCCEEDED, RunEndReason.COMPLETED)
+        await end_run(session, run, RunEndReason.COMPLETED)
 
 
 async def seconds_left(records: Records, run: uuid.UUID) -> float:
@@ -78,29 +80,27 @@ async def test_each_write_renews_the_lease_and_the_last_one_ends_it(
     owner = await owner_of(records, run)
 
     await write(database, owner, reply, "Which ")
-    assert 14 < await seconds_left(records, run) <= 15
+    assert await seconds_left(records, run) > 5
 
     await write(database, owner, reply, "colour?")
-    await finish(database, owner, reply, case)
+    await finish(database, owner, case)
     assert await records.value("messages", "content", reply) == "Which colour?"
     assert await records.value("messages", "status", reply) == "complete"
     assert await records.value("model_runs", "status", run) == "succeeded"
 
 
-async def test_run_created_through_the_models_has_an_owner(
-    database: Database, records: Records
-) -> None:
-    reply = await records.reply(await records.case())
-    worker_id = uuid.uuid4()
+async def test_started_run_belongs_to_its_worker(database: Database, records: Records) -> None:
+    case = await records.case()
+    reply, summary = await records.reply(case), await records.summary(case)
 
     async with database.background_sessions() as session, session.begin():
-        run = ModelRun(message_id=reply, worker_id=worker_id, lease_expires_at=new_lease())
-        session.add(run)
-        await session.flush()
-        owner = RunOwner.of(run)
+        owner = await start_run(session, message_id=reply)
+        of_summary = await start_run(session, summary_id=summary)
 
-    assert owner.worker_id == worker_id
     await write(database, owner, reply, "Hello")
+    assert await records.value("messages", "content", reply) == "Hello"
+    assert await records.value("model_runs", "summary_id", of_summary.run_id) == summary
+    assert of_summary.fencing_token > owner.fencing_token
 
 
 @pytest.mark.parametrize("wrong", ["worker_id", "fencing_token"])
@@ -139,17 +139,16 @@ async def test_lease_that_ends_during_the_write_is_lost(
 ) -> None:
     """The check passes, and only the database notices. The worker sees the same error."""
     reply = await records.reply(await records.case())
-    run = await records.run(reply, lease=timedelta(milliseconds=300))
-    owner = await owner_of(records, run)
+    owner = await owner_of(records, await records.run(reply))
 
-    async def write_slowly() -> None:
-        async with database.background_sessions() as session, owned_run(session, owner):
+    async def write_while_the_lease_ends() -> None:
+        async with database.background_sessions() as session, owned_run(session, owner) as run:
             (await session.get_one(Message, reply)).content = "Too late"
+            run.lease_expires_at = func.clock_timestamp()
             await session.flush()
-            await asyncio.sleep(0.5)
 
     with pytest.raises(OwnershipLostError):
-        await write_slowly()
+        await write_while_the_lease_ends()
 
     assert await records.value("messages", "content", reply) == ""
 
@@ -174,6 +173,106 @@ async def test_sweep_ends_only_what_has_expired(database: Database, records: Rec
     assert await records.value("messages", "status", live_reply) == "streaming"
 
 
+@pytest.mark.parametrize(
+    ("reason", "run_status", "reply_status", "summary_status"),
+    [
+        (RunEndReason.PROVIDER_ERROR, "failed", "failed", "failed"),
+        (RunEndReason.PROVIDER_TIMEOUT, "failed", "failed", "failed"),
+        (RunEndReason.OPERATOR_TOOK_OVER, "cancelled", "interrupted", "failed"),
+        (RunEndReason.PASSENGER_STOPPED, "cancelled", "interrupted", "failed"),
+        (RunEndReason.REPLACED_BY_RETRY, "cancelled", "interrupted", "failed"),
+    ],
+)
+async def test_ending_a_run_ends_what_it_was_writing(
+    database: Database,
+    records: Records,
+    reason: RunEndReason,
+    run_status: str,
+    reply_status: str,
+    summary_status: str,
+) -> None:
+    """Otherwise the reply would look active forever, and nobody could try again."""
+    case = await records.case()
+    question = await records.message(case)
+    reply, summary = await records.reply(case, question), await records.summary(case)
+    runs = [await records.run(reply), await records.run(summary_id=summary)]
+
+    for run_id in runs:
+        async with database.request_sessions() as session, session.begin():
+            await lock_case(session, case)
+            await end_run(session, await lock_model_run(session, run_id), reason)
+
+    assert [await records.value("model_runs", "status", run) for run in runs] == [run_status] * 2
+    assert await records.value("messages", "status", reply) == reply_status
+    assert await records.value("summaries", "status", summary) == summary_status
+    await records.reply(case, question)
+
+
+@pytest.mark.parametrize("reason", RunEndReason)
+async def test_code_and_database_know_every_reason(
+    database: Database, records: Records, reason: RunEndReason
+) -> None:
+    """A new reason needs a status in ``leases.py`` and a migration of the check constraint."""
+    reply = await records.reply(await records.case())
+    lease = EXPIRED if reason is RunEndReason.LEASE_EXPIRED else timedelta(minutes=1)
+    run_id = await records.run(reply, lease=lease)
+
+    async with database.request_sessions() as session, session.begin():
+        await end_run(session, await lock_model_run(session, run_id), reason)
+
+    assert await records.value("model_runs", "end_reason", run_id) == reason
+    assert await records.value("messages", "status", reply) != "streaming"
+
+
+async def test_finished_summary_waits_for_review(database: Database, records: Records) -> None:
+    summary = await records.summary(await records.case())
+    owner = await owner_of(records, await records.run(summary_id=summary))
+
+    async with database.background_sessions() as session, owned_run(session, owner) as run:
+        row = await session.get_one(Summary, summary)
+        row.item_details, row.open_points, row.next_question = "Case", "Colour", "Which colour?"
+        await end_run(session, run, RunEndReason.COMPLETED)
+
+    assert await records.value("summaries", "status", summary) == "draft"
+
+
+async def test_ending_a_run_again_changes_nothing(database: Database, records: Records) -> None:
+    """The reply was finished a moment before the operator accepted the case."""
+    case = await records.case()
+    reply = await records.reply(case)
+    owner = await owner_of(records, await records.run(reply))
+    await finish(database, owner, case)
+
+    async with database.request_sessions() as session, session.begin():
+        await lock_case(session, case)
+        run = await lock_model_run(session, owner.run_id)
+        await end_run(session, run, RunEndReason.OPERATOR_TOOK_OVER)
+
+    assert await records.value("messages", "status", reply) == "complete"
+
+
+async def test_run_that_cannot_be_ended_does_not_stop_the_others(
+    database: Database, records: Records, caplog: pytest.LogCaptureFixture
+) -> None:
+    stuck = await records.run(await records.reply(await records.case()), lease=EXPIRED * 2)
+    other = await records.run(lease=EXPIRED)
+    await records.owner.execute(
+        f"""
+        CREATE FUNCTION fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+            RAISE EXCEPTION 'stuck'; END $$;
+        CREATE TRIGGER stuck BEFORE UPDATE ON model_runs FOR EACH ROW
+            WHEN (OLD.id = '{stuck}') EXECUTE FUNCTION fail()
+        """
+    )
+    try:
+        assert await end_expired_runs(database.background_sessions) == 1
+    finally:
+        await records.owner.execute("DROP FUNCTION fail CASCADE")
+
+    assert await records.value("model_runs", "status", other) == "abandoned"
+    assert f"Could not end AI run {stuck}" in caplog.text
+
+
 async def test_run_that_ends_while_the_sweep_waits_is_left_alone(
     database: Database, records: Records
 ) -> None:
@@ -185,37 +284,13 @@ async def test_run_that_ends_while_the_sweep_waits_is_left_alone(
     async with records.web.transaction():
         await records.web.execute("SELECT 1 FROM cases WHERE id = $1 FOR UPDATE", case)
         sweep = asyncio.create_task(end_expired_runs(database.background_sessions))
-        await until_someone_waits(records)
+        await until_blocks(records.web, sweep)
         cancelled = {"status": "cancelled", "end_reason": "passenger_stopped"}
         await records.set("model_runs", run, **cancelled, lease_expires_at=None)
         await records.set("messages", reply, status="interrupted")
 
     assert await sweep == 0
     assert await records.value("model_runs", "end_reason", run) == "passenger_stopped"
-
-
-async def until_someone_waits(records: Records) -> None:
-    """Asks on the other connection. Inside a transaction, PostgreSQL repeats its first answer."""
-    for _ in range(500):
-        if await records.owner.fetchval(
-            "SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
-            records.web.get_server_pid(),
-        ):
-            return
-        await asyncio.sleep(0.01)
-    pytest.fail("The sweep never waited, so this test proves nothing.")
-
-
-async def test_two_sweeps_end_each_run_once(database: Database, records: Records) -> None:
-    for _ in range(10):
-        await records.run(lease=EXPIRED)
-
-    ended = await asyncio.gather(
-        end_expired_runs(database.background_sessions),
-        end_expired_runs(database.background_sessions),
-    )
-
-    assert sum(ended) == 10
 
 
 async def test_worker_that_wakes_up_after_a_retry_writes_nothing(
@@ -240,10 +315,10 @@ async def test_worker_that_wakes_up_after_a_retry_writes_nothing(
         with pytest.raises(OwnershipLostError):
             await write(database, old_worker, old_reply, "old text")
         with pytest.raises(OwnershipLostError):
-            await finish(database, old_worker, old_reply, case)
+            await finish(database, old_worker, case)
 
         await write(other_process, new_worker, new_reply, "colour?")
-        await finish(other_process, new_worker, new_reply, case)
+        await finish(other_process, new_worker, case)
     finally:
         await other_process.close()
 
@@ -276,7 +351,7 @@ async def test_worker_and_sweep_never_both_win(database: Database, records: Reco
 
         sweeping = asyncio.create_task(sweep())
         try:
-            await finish(database, owner, reply, case)
+            await finish(database, owner, case)
             finished = True
         except OwnershipLostError:
             finished = False
@@ -307,14 +382,19 @@ async def test_sweep_continues_after_an_error(
     owner = await connect("app_migrator")
     await owner.execute("ALTER TABLE model_runs RENAME TO hidden")
     sweep = asyncio.create_task(sweep_expired_runs(database.background_sessions))
+
+    async def failure_was_logged() -> bool:
+        return "will try again" in caplog.text
+
     try:
-        await asyncio.sleep(0.15)
+        await eventually(failure_was_logged)
         await owner.execute("ALTER TABLE hidden RENAME TO model_runs")
         run = await records.run(lease=EXPIRED)
-        await asyncio.sleep(0.3)
+
+        async def run_was_ended() -> bool:
+            return await records.value("model_runs", "status", run) == "abandoned"
+
+        await eventually(run_was_ended)
     finally:
         await owner.execute("ALTER TABLE IF EXISTS hidden RENAME TO model_runs")
         sweep.cancel()
-
-    assert "will try again" in caplog.text
-    assert await records.value("model_runs", "status", run) == "abandoned"

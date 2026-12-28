@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.db.session import SessionDep
+from app.dependencies import SessionDep
 from app.modules.health import service
 from app.modules.health.schemas import HealthResponse
 

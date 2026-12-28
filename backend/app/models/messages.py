@@ -8,16 +8,15 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     CheckConstraint,
-    ForeignKey,
     ForeignKeyConstraint,
     Index,
     UniqueConstraint,
     func,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, HasId, HasUpdatedAt, TextEnum, one_of
+from app.db.base import Base, HasId, HasUpdatedAt, TextEnum, one_of, references, related
 from app.db.enums import MessageStatus, SenderType
 
 if TYPE_CHECKING:
@@ -71,11 +70,11 @@ class Message(HasId, HasUpdatedAt, Base):
         Index(None, "reply_to_id"),
     )
 
-    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cases.id", ondelete="RESTRICT"))
-    # Position in the chat, taken from cases.last_message_seq while the case is locked.
+    case_id: Mapped[uuid.UUID] = mapped_column(references("cases.id"))
+    # From Case.next_message_seq
     seq: Mapped[int]
     sender_type: Mapped[SenderType] = mapped_column(TextEnum(SenderType))
-    sender_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    sender_id: Mapped[uuid.UUID | None] = mapped_column(references("users.id"))
     client_message_id: Mapped[uuid.UUID | None]
     content: Mapped[str]
     status: Mapped[MessageStatus] = mapped_column(TextEnum(MessageStatus))
@@ -85,13 +84,12 @@ class Message(HasId, HasUpdatedAt, Base):
         server_default=func.clock_timestamp(), sort_order=100
     )
 
-    case: Mapped[Case] = relationship(back_populates="messages", lazy="raise")
-    sender: Mapped[User | None] = relationship(lazy="raise")
-    reply_to: Mapped[Message | None] = relationship(
-        primaryjoin="foreign(Message.reply_to_id) == remote(Message.id)",
-        lazy="raise",
+    case: Mapped[Case] = related(back_populates="messages")
+    sender: Mapped[User | None] = related()
+    reply_to: Mapped[Message | None] = related(
+        primaryjoin="foreign(Message.reply_to_id) == remote(Message.id)"
     )
-    event: Mapped[CaseEvent | None] = relationship(
-        primaryjoin="foreign(Message.event_id) == CaseEvent.id", lazy="raise"
+    event: Mapped[CaseEvent | None] = related(
+        primaryjoin="foreign(Message.event_id) == CaseEvent.id"
     )
-    model_run: Mapped[ModelRun | None] = relationship(back_populates="message", lazy="raise")
+    model_run: Mapped[ModelRun | None] = related(back_populates="message")

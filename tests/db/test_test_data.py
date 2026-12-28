@@ -3,33 +3,28 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import pytest
 from alembic import command
-from alembic.config import Config
-from sqlalchemy import URL
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
-from app.core.admin_settings import load_admin_settings
+from app.core.admin_settings import AdminSettings
+from app.core.cli import CommandError, run_command
 from app.core.config import Environment
 from app.core.passwords import verify_password
 from app.db.base import Base
-from migrations import seed as test_data
-from migrations.seed import TEST_PASSWORD, SeedError, seed
-from scripts.reset_dev_db import remove_everything, reset
+from app.db.connection import connect as connect_as_command
+from app.db.schema import alembic_config
+from migrations.seed import TEST_PASSWORD, seed
+from scripts import reset_dev_db
+from scripts.reset_dev_db import rebuild, remove_everything
 
 if TYPE_CHECKING:
-    from tests.db.conftest import Connect, Connection
+    from tests.db.connections import Connect, Connection
 
 pytestmark = pytest.mark.usefixtures("tables")
-
-DEVELOPMENT = Environment.DEVELOPMENT
-
-
-@pytest.fixture
-def url(database_url: Callable[[str], URL]) -> URL:
-    return database_url("app_migrator")
 
 
 @pytest.fixture
@@ -44,45 +39,51 @@ async def count_rows(owner: Connection) -> dict[str, int]:
     }
 
 
-async def test_loading_twice_changes_nothing(url: URL, owner: Connection) -> None:
-    assert await seed(url, DEVELOPMENT) is True
+async def test_loading_twice_changes_nothing(
+    admin_settings: AdminSettings, owner: Connection
+) -> None:
+    assert await seed(admin_settings) is True
     once = await count_rows(owner)
 
-    assert await seed(url, DEVELOPMENT) is False
+    assert await seed(admin_settings) is False
 
     assert await count_rows(owner) == once
 
 
-async def test_two_people_loading_at_once_load_it_once(url: URL, owner: Connection) -> None:
-    results = await asyncio.gather(seed(url, DEVELOPMENT), seed(url, DEVELOPMENT))
+async def test_two_people_loading_at_once_load_it_once(
+    admin_settings: AdminSettings, owner: Connection
+) -> None:
+    results = await asyncio.gather(seed(admin_settings), seed(admin_settings))
 
     assert sorted(results) == [False, True]
     assert (await count_rows(owner))["users"] == 4
 
 
 async def test_failure_halfway_leaves_nothing(
-    url: URL, owner: Connection, monkeypatch: pytest.MonkeyPatch
+    admin_settings: AdminSettings, owner: Connection
 ) -> None:
-    async def fail(*_arguments: object) -> None:
-        raise RuntimeError("stopped halfway")
-
-    monkeypatch.setattr(test_data, "add_driver_reports", fail)
-
-    with pytest.raises(RuntimeError, match="stopped halfway"):
-        await seed(url, DEVELOPMENT)
+    await owner.execute("ALTER TABLE driver_reports ADD CONSTRAINT stop CHECK (false)")
+    try:
+        with pytest.raises(IntegrityError):
+            await seed(admin_settings)
+    finally:
+        await owner.execute("ALTER TABLE driver_reports DROP CONSTRAINT stop")
 
     assert set((await count_rows(owner)).values()) == {0}
 
 
-async def test_production_is_refused(url: URL, owner: Connection) -> None:
-    with pytest.raises(SeedError, match="never loaded in production"):
-        await seed(url, Environment.PRODUCTION)
+async def test_production_is_refused(admin_settings: AdminSettings, owner: Connection) -> None:
+    production = admin_settings.model_copy(update={"app_env": Environment.PRODUCTION})
+    with pytest.raises(CommandError, match="never loaded in production"):
+        await seed(production)
 
     assert (await count_rows(owner))["users"] == 0
 
 
-async def test_accounts_can_log_in_with_the_documented_password(url: URL, connect: Connect) -> None:
-    await seed(url, DEVELOPMENT)
+async def test_accounts_can_log_in_with_the_documented_password(
+    admin_settings: AdminSettings, connect: Connect
+) -> None:
+    await seed(admin_settings)
     web = await connect("app_user")
 
     for username in ("passenger1", "passenger2", "operator1", "operator2"):
@@ -90,11 +91,11 @@ async def test_accounts_can_log_in_with_the_documented_password(url: URL, connec
         assert account is not None
         assert account["role"] == username.rstrip("12")
         assert account["is_active"]
-        assert verify_password(TEST_PASSWORD, account["password_hash"])
+        assert await verify_password(TEST_PASSWORD, account["password_hash"])
 
 
-async def test_rides_match_the_brief(url: URL, owner: Connection) -> None:
-    await seed(url, DEVELOPMENT)
+async def test_rides_match_the_brief(admin_settings: AdminSettings, owner: Connection) -> None:
+    await seed(admin_settings)
 
     rides = await owner.fetch(
         """
@@ -112,9 +113,11 @@ async def test_rides_match_the_brief(url: URL, owner: Connection) -> None:
     assert len({first["vehicle_id"], *(ride["vehicle_id"] for ride in others)}) == 3
 
 
-async def test_driver_reports_match_the_brief(url: URL, owner: Connection) -> None:
+async def test_driver_reports_match_the_brief(
+    admin_settings: AdminSettings, owner: Connection
+) -> None:
     """F-71 and F-82 come from one car but are still two items, ready to be merged in a test."""
-    await seed(url, DEVELOPMENT)
+    await seed(admin_settings)
 
     rows = await owner.fetch("SELECT * FROM driver_reports ORDER BY tracking_code")
 
@@ -126,8 +129,8 @@ async def test_driver_reports_match_the_brief(url: URL, owner: Connection) -> No
     assert (await count_rows(owner))["reservations"] == 0
 
 
-async def test_cases_match_the_brief(url: URL, owner: Connection) -> None:
-    await seed(url, DEVELOPMENT)
+async def test_cases_match_the_brief(admin_settings: AdminSettings, owner: Connection) -> None:
+    await seed(admin_settings)
 
     rows = await owner.fetch(
         """
@@ -152,8 +155,10 @@ async def test_cases_match_the_brief(url: URL, owner: Connection) -> None:
     assert all(row["numbered"] for row in rows)
 
 
-async def test_new_codes_never_clash_with_the_test_data(url: URL, owner: Connection) -> None:
-    await seed(url, DEVELOPMENT)
+async def test_new_codes_never_clash_with_the_test_data(
+    admin_settings: AdminSettings, owner: Connection
+) -> None:
+    await seed(admin_settings)
 
     code = await owner.fetchval(
         "INSERT INTO cases (trip_id, item_type) SELECT id, 'phone' FROM trips LIMIT 1 "
@@ -163,25 +168,64 @@ async def test_new_codes_never_clash_with_the_test_data(url: URL, owner: Connect
     assert int(code.removeprefix("C-")) > 100
 
 
-async def test_missing_tables_are_explained(url: URL, alembic_config: Config) -> None:
+async def test_missing_tables_are_explained(admin_settings: AdminSettings) -> None:
+    url = admin_settings.migrator_url()
     await remove_everything(url)
     try:
-        with pytest.raises(SeedError, match="alembic upgrade head"):
-            await seed(url, DEVELOPMENT)
+        with pytest.raises(CommandError, match="alembic upgrade head"):
+            await seed(admin_settings)
     finally:
-        await asyncio.to_thread(command.upgrade, alembic_config, "head")
+        await asyncio.to_thread(command.upgrade, alembic_config(url), "head")
 
 
 async def test_reset_rebuilds_a_database_that_migrations_cannot_repair(
-    url: URL, owner: Connection
+    admin_settings: AdminSettings, owner: Connection
 ) -> None:
     """For example after switching away from a branch that had its own migration."""
     await owner.execute("UPDATE alembic_version SET version_num = 'unknown'")
     await owner.execute("CREATE TABLE left_by_another_branch (id int)")
-    settings = load_admin_settings().model_copy(update={"app_env": DEVELOPMENT})
-    assert url.database is not None
 
-    await asyncio.to_thread(reset, settings, url.database)
+    await asyncio.to_thread(rebuild, admin_settings)
 
     assert await owner.fetchval("SELECT to_regclass('left_by_another_branch')") is None
     assert (await count_rows(owner))["cases"] == 7
+
+
+@pytest.mark.parametrize(
+    ("environment", "answer", "refusal"),
+    [
+        ("development", "yes", "Nothing was deleted"),
+        ("test", "lost_items_test", "only in development"),
+    ],
+)
+async def test_reset_command_refuses_before_it_deletes(
+    admin_settings: AdminSettings,
+    owner: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    environment: str,
+    answer: str,
+    refusal: str,
+) -> None:
+    await seed(admin_settings)
+    before = await count_rows(owner)
+    monkeypatch.setenv("DB_NAME", admin_settings.db_name)
+    monkeypatch.setenv("DB_HOST", "127.0.0.1")
+    monkeypatch.setenv("APP_ENV", environment)
+    monkeypatch.setattr("builtins.input", lambda _question: answer)
+
+    with pytest.raises(SystemExit, match=refusal):
+        await asyncio.to_thread(run_command, reset_dev_db.main)
+
+    assert await count_rows(owner) == before
+
+
+async def test_table_in_use_is_explained(admin_settings: AdminSettings, owner: Connection) -> None:
+    async def lock_cases_too() -> None:
+        async with connect_as_command(admin_settings.migrator_url()) as second, second.begin():
+            await second.execute(text("SET LOCAL lock_timeout = '50ms'"))
+            await second.execute(text("LOCK TABLE cases"))
+
+    async with owner.transaction():
+        await owner.execute("LOCK TABLE cases")
+        with pytest.raises(CommandError, match="Another program is using the database"):
+            await lock_cases_too()

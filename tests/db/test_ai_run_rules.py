@@ -95,13 +95,6 @@ async def test_ended_run_is_final(records: Records) -> None:
         await records.set("model_runs", run, total_ms=4000)
 
 
-async def test_later_run_has_a_higher_token(records: Records) -> None:
-    first, second = await records.run(), await records.run()
-
-    in_order = await records.web.fetch("SELECT id FROM model_runs ORDER BY fencing_token")
-    assert [row["id"] for row in in_order] == [first, second]
-
-
 async def test_reply_or_summary_has_one_run(records: Records) -> None:
     case = await records.case()
     reply, summary = await records.reply(case), await records.summary(case)

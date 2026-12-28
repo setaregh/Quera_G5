@@ -10,43 +10,21 @@ from app.core.config import (
     ADMIN_SECRET_NAMES,
     PROJECT_ROOT,
     ConfigurationError,
-    Environment,
     WebSettings,
     load_web_settings,
 )
-
-DB_PASSWORD = "a-test-database-password"  # noqa: S105
-JWT_SECRET = "a-test-signing-secret-of-32-characters"  # noqa: S105
+from tests.web import REQUIRED_SETTINGS
 
 
-@pytest.fixture
-def web_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DB_PASSWORD", DB_PASSWORD)
-    monkeypatch.setenv("JWT_SECRET", JWT_SECRET)
-
-
-@pytest.mark.usefixtures("web_secrets")
-def test_web_settings_load_with_safe_defaults() -> None:
-    settings = load_web_settings(env_file=None)
-
-    assert settings.app_env is Environment.DEVELOPMENT
-    assert (settings.db_host, settings.db_port, settings.db_name) == (
-        "127.0.0.1",
-        5432,
-        "lost_items",
-    )
-    assert settings.db_password.get_secret_value() == DB_PASSWORD
-
-
-def test_missing_secrets_are_all_named() -> None:
+def test_missing_settings_are_all_named() -> None:
     with pytest.raises(ConfigurationError) as caught:
         load_web_settings(env_file=None)
 
-    assert "DB_PASSWORD" in str(caught.value)
-    assert "JWT_SECRET" in str(caught.value)
+    for name in REQUIRED_SETTINGS:
+        assert name in str(caught.value)
 
 
-@pytest.mark.usefixtures("web_secrets")
+@pytest.mark.usefixtures("required_settings")
 @pytest.mark.parametrize("name", ["DB_PASSWORD", "JWT_SECRET"])
 @pytest.mark.parametrize("weak_value", ["", "short-value"])
 def test_weak_secret_is_refused_without_showing_it(
@@ -61,16 +39,16 @@ def test_weak_secret_is_refused_without_showing_it(
         assert weak_value not in str(caught.value)
 
 
-@pytest.mark.usefixtures("web_secrets")
+@pytest.mark.usefixtures("required_settings")
 def test_secrets_are_masked_when_printed() -> None:
     settings = load_web_settings(env_file=None)
 
     for text in (repr(settings), str(settings.model_dump()), settings.model_dump_json()):
-        assert DB_PASSWORD not in text
-        assert JWT_SECRET not in text
+        assert REQUIRED_SETTINGS["DB_PASSWORD"] not in text
+        assert REQUIRED_SETTINGS["JWT_SECRET"] not in text
 
 
-@pytest.mark.usefixtures("web_secrets")
+@pytest.mark.usefixtures("required_settings")
 @pytest.mark.parametrize("name", sorted(ADMIN_SECRET_NAMES))
 def test_web_refuses_admin_password_in_environment(
     monkeypatch: pytest.MonkeyPatch, name: str
@@ -83,7 +61,7 @@ def test_web_refuses_admin_password_in_environment(
     assert "an-administrative-password" not in str(caught.value)
 
 
-@pytest.mark.usefixtures("web_secrets")
+@pytest.mark.usefixtures("required_settings")
 @pytest.mark.parametrize("line", ["DB_MIGRATOR_PASSWORD=an-admin-password", "DB_PROT=5433"])
 def test_web_env_file_refuses_admin_passwords_and_typos(tmp_path: Path, line: str) -> None:
     env_file = tmp_path / ".env"
@@ -97,7 +75,9 @@ def test_web_env_file_refuses_admin_passwords_and_typos(tmp_path: Path, line: st
 
 def test_admin_settings_share_the_location_but_not_the_web_secrets(tmp_path: Path) -> None:
     web_file, admin_file = tmp_path / ".env", tmp_path / ".env.admin"
-    web_file.write_text(f"DB_PORT=6000\nJWT_SECRET={JWT_SECRET}\n", encoding="utf-8")
+    web_file.write_text(
+        "APP_ENV=test\nDB_PORT=6000\nJWT_SECRET=only-for-the-web-process\n", encoding="utf-8"
+    )
     admin_file.write_text(
         "POSTGRES_PASSWORD=postgres-test-password\n"
         "DB_MIGRATOR_PASSWORD=migrator-test-password\n"
@@ -119,7 +99,7 @@ def test_admin_constant_covers_every_admin_password() -> None:
     assert passwords == ADMIN_SECRET_NAMES
 
 
-@pytest.mark.usefixtures("web_secrets")
+@pytest.mark.usefixtures("required_settings")
 def test_production_needs_an_encrypted_database_connection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

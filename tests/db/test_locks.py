@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import TYPE_CHECKING
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import NotFoundError
@@ -21,10 +22,11 @@ from app.db.locks import (
     lock_reservation,
 )
 from app.models import Case
+from tests.db.connections import until_blocks
 from tests.db.records import Records
 
 if TYPE_CHECKING:
-    from tests.db.conftest import Connect, Connection
+    from tests.db.connections import Connect
 
 type Lock = Callable[[AsyncSession, uuid.UUID], Awaitable[object]]
 
@@ -50,25 +52,25 @@ async def test_locked_case_is_fresh_even_if_it_was_loaded_before(
         assert locked.assigned_operator_id == new_operator
 
 
-async def test_second_transaction_waits_and_then_sees_the_change(
-    database: Database, records: Records
+async def test_second_operator_waits_and_then_sees_who_was_first(
+    session: AsyncSession, records: Records
 ) -> None:
     case_id = await records.case(status="waiting")
-    operators = [await records.user(), await records.user()]
-    accepted: list[uuid.UUID] = []
+    first, second = await records.user(), await records.user()
 
-    async def accept(operator: uuid.UUID) -> None:
-        async with database.request_sessions() as session, session.begin():
+    async def accept() -> uuid.UUID | None:
+        async with session.begin():
             case = await lock_case(session, case_id)
             if case.assigned_operator_id is None:
-                await asyncio.sleep(0.05)  # time for the other one to arrive and wait
-                case.status, case.assigned_operator_id = CaseStatus.IN_PROGRESS, operator
-                accepted.append(operator)
+                case.status, case.assigned_operator_id = CaseStatus.IN_PROGRESS, second
+            return case.assigned_operator_id
 
-    await asyncio.gather(*(accept(operator) for operator in operators))
+    async with records.web.transaction():
+        await records.set("cases", case_id, status="in_progress", assigned_operator_id=first)
+        accepting = asyncio.create_task(accept())
+        await until_blocks(records.web, accepting)
 
-    assert len(accepted) == 1
-    assert await records.value("cases", "assigned_operator_id", case_id) == accepted[0]
+    assert await accepting == first
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -80,34 +82,28 @@ async def test_items_are_locked_in_one_fixed_order(
     Two requests for the same items, in opposite order, would otherwise block each other.
     """
     low, high = sorted([await records.item(), await records.item()])
+    # PostgreSQL may read rows in any order. Here it would find the higher one first, because a
+    # changed row moves to the end of the table.
+    await records.set("found_items", low, version=2)
+    ignore_the_index = "SET LOCAL enable_indexscan = off; SET LOCAL enable_bitmapscan = off"
     asked_for = [high, low] if reverse else [low, high]
     observer = await connect("app_user")
     lock_if_free = "SELECT id FROM found_items WHERE id = $1 FOR UPDATE SKIP LOCKED"
 
     async def lock_both() -> list[uuid.UUID]:
         async with session.begin():
+            for setting in ignore_the_index.split(";"):
+                await session.execute(text(setting))
             return [item.id for item in await lock_items(session, *asked_for)]
 
     async with records.web.transaction():
         await records.web.execute(lock_if_free, low)
         waiting = asyncio.create_task(lock_both())
-        await until_someone_waits(observer)
+        await until_blocks(records.web, waiting)
         high_is_free = await observer.fetchval(lock_if_free, high) == high
 
     assert high_is_free
     assert await waiting == asked_for
-
-
-async def until_someone_waits(observer: Connection) -> None:
-    """Return as soon as another session of the web role waits for a row."""
-    for _ in range(500):
-        if await observer.fetchval(
-            "SELECT count(*) FROM pg_stat_activity WHERE usename = current_user "
-            "AND cardinality(pg_blocking_pids(pid)) > 0"
-        ):
-            return
-        await asyncio.sleep(0.01)
-    pytest.fail("Nothing waited, so this test proves nothing.")
 
 
 @pytest.mark.parametrize(

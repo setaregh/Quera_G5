@@ -13,7 +13,7 @@ services:
     # Administrative passwords. Compose stops if this file is missing.
     env_file: .env.admin
     environment:
-      DB_NAME: ${DB_NAME:-lost_items}
+      DB_NAME: ${DB_NAME:?Set DB_NAME in .env}
       DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql

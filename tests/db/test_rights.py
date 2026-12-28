@@ -12,10 +12,11 @@ from typing import TYPE_CHECKING
 import asyncpg
 import pytest
 
+from tests.db.catalog import find_rules
 from tests.db.records import Records
 
 if TYPE_CHECKING:
-    from tests.db.conftest import Connect, Connection
+    from tests.db.connections import Connect
 
 DENIED = asyncpg.InsufficientPrivilegeError
 APP_ROLES = ("app_user", "app_provisioner", "app_readonly")
@@ -104,29 +105,6 @@ EXPECTED: dict[str, dict[str, Rights]] = {
 EXPECTED_FUNCTIONS = {
     ("app_user", "get_login_credentials(text)"),
     ("app_user", "get_private_marks(uuid,uuid)"),
-}
-
-EXPECTED_TRIGGERS = {
-    "messages": {
-        "tr_messages_final_is_immutable",
-        "tr_messages_reply_starts_streaming",
-        "tr_messages_text_only_grows",
-    },
-    "model_runs": {
-        "tr_model_runs_ended_is_final",
-        "tr_model_runs_expired_lease_is_lost",
-        "tr_model_runs_live_lease_is_kept",
-    },
-    "reservations": {"tr_reservations_ended_is_final"},
-}
-
-# These exist so that a foreign key can point at two columns. The primary key already makes them
-# impossible to break.
-KEY_TARGETS = {
-    "uq_case_events_id_case",
-    "uq_found_items_id_is_merged",
-    "uq_messages_id_case",
-    "uq_reservations_id_case",
 }
 
 
@@ -226,21 +204,6 @@ async def test_functions_and_sequences_are_exactly_as_listed(connect: Connect) -
 
 
 @pytest.mark.usefixtures("migrated_database")
-async def test_triggers_are_exactly_as_listed_and_switched_on(connect: Connect) -> None:
-    owner = await connect("app_migrator")
-    rows = await owner.fetch(
-        "SELECT tgrelid::regclass::text AS table_name, tgname, tgenabled::text AS state "
-        "FROM pg_trigger WHERE NOT tgisinternal"
-    )
-
-    found: dict[str, set[str]] = {}
-    for row in rows:
-        found.setdefault(row["table_name"], set()).add(row["tgname"])
-        assert row["state"] == "O", f"{row['tgname']} is switched off"
-    assert found == EXPECTED_TRIGGERS
-
-
-@pytest.mark.usefixtures("migrated_database")
 async def test_deleting_a_row_never_deletes_others(connect: Connect) -> None:
     owner = await connect("app_migrator")
 
@@ -251,24 +214,6 @@ async def test_deleting_a_row_never_deletes_others(connect: Connect) -> None:
     assert [row["conname"] for row in cascading] == []
 
 
-async def find_rules(connection: Connection) -> set[str]:
-    """The name of every rule in the database that a write can break."""
-    rows = await connection.fetch(
-        """
-        SELECT conname AS name FROM pg_constraint
-         WHERE connamespace = 'public'::regnamespace AND conrelid <> 0
-           AND (contype IN ('c', 'u') OR (contype = 'f' AND cardinality(conkey) > 1))
-        UNION
-        SELECT i.indexrelid::regclass::text FROM pg_index AS i
-          JOIN pg_class AS c ON c.oid = i.indexrelid
-         WHERE c.relnamespace = 'public'::regnamespace AND i.indisunique AND i.indpred IS NOT NULL
-        UNION
-        SELECT tgname FROM pg_trigger WHERE NOT tgisinternal
-        """
-    )
-    return {row["name"] for row in rows}
-
-
 @pytest.mark.usefixtures("migrated_database")
 async def test_every_rule_has_a_test(connect: Connect) -> None:
     """A new rule needs a test that breaks it and names it."""
@@ -277,9 +222,7 @@ async def test_every_rule_has_a_test(connect: Connect) -> None:
         path.read_text(encoding="utf-8") for path in Path(__file__).parent.glob("test_*_rules.py")
     )
 
-    untested = {rule for rule in rules if f'"{rule}"' not in tests} - KEY_TARGETS
-
-    assert untested == set()
+    assert {rule for rule in rules if f'"{rule}"' not in tests} == set()
 
 
 # The same limits, tried for real

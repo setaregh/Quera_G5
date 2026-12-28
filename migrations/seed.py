@@ -10,23 +10,26 @@ import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import URL, NullPool, func, select
-from sqlalchemy.exc import ProgrammingError
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.admin_settings import load_admin_settings
-from app.core.config import ConfigurationError, Environment
+from app.core.admin_settings import AdminSettings, load_admin_settings
+from app.core.cli import CommandError, run_command
+from app.core.config import Environment
 from app.core.passwords import hash_password
+from app.db.connection import connect
 from app.db.enums import (
     CaseStatus,
     EventType,
     ItemType,
     MessageStatus,
     RunEndReason,
-    RunStatus,
     SenderType,
     UserRole,
 )
+from app.db.history import record_event
+from app.db.leases import end_run, start_run
+from app.db.schema import require_latest_schema
 from app.models import (
     Case,
     CaseEvent,
@@ -40,18 +43,10 @@ from app.models import (
     Vehicle,
 )
 
-# For the four test accounts only. The command refuses to run in production.
 TEST_PASSWORD = "lost-items-demo"  # noqa: S105
-
-# Any fixed number. Two people loading at the same moment wait for each other.
-LOAD_LOCK_ID = 7_305_119
 
 # Iran has used one fixed offset all year since 2022.
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
-
-
-class SeedError(Exception):
-    """The test data cannot be loaded here."""
 
 
 def at(hour: int, minute: int) -> datetime:
@@ -67,8 +62,7 @@ class Chat:
         self._case = case
 
     async def _add(self, **values: object) -> Message:
-        self._case.last_message_seq += 1
-        message = Message(case_id=self._case.id, seq=self._case.last_message_seq, **values)
+        message = Message(case_id=self._case.id, seq=self._case.next_message_seq(), **values)
         self._session.add(message)
         await self._session.flush()
         return message
@@ -91,48 +85,27 @@ class Chat:
             reply_to_id=question.id,
         )
         reply.content = text
-        reply.status = MessageStatus.COMPLETE
-        self._session.add(
-            ModelRun(
-                message_id=reply.id,
-                worker_id=uuid.uuid4(),
-                status=RunStatus.SUCCEEDED,
-                end_reason=RunEndReason.COMPLETED,
-                first_token_ms=900,
-                total_ms=4000,
-                input_tokens=60,
-                output_tokens=20,
-            )
-        )
+        owner = await start_run(self._session, message_id=reply.id)
+        run = await self._session.get_one(ModelRun, owner.run_id)
+        run.first_token_ms, run.total_ms = 900, 4000
+        run.input_tokens, run.output_tokens = 60, 20
+        await end_run(self._session, run, RunEndReason.COMPLETED)
         await self._session.flush()
 
     async def event(
         self, event_type: EventType, actor: User, announcement: str | None = None
     ) -> None:
-        event = CaseEvent(
-            event_type=event_type,
-            actor_id=actor.id,
-            client_action_id=uuid.uuid4(),
-            case_id=self._case.id,
-        )
-        self._session.add(event)
-        await self._session.flush()
-        if announcement:
-            await self._add(
-                sender_type=SenderType.SYSTEM,
-                content=announcement,
-                status=MessageStatus.COMPLETE,
-                event_id=event.id,
-            )
+        event = CaseEvent(event_type=event_type, actor_id=actor.id, client_action_id=uuid.uuid4())
+        await record_event(self._session, self._case, event, tell_passenger=announcement)
 
 
 async def load(session: AsyncSession) -> bool:
     """Add all test data. Returns False, and changes nothing, if it is already there."""
-    await session.execute(select(func.pg_advisory_xact_lock(LOAD_LOCK_ID)))
+    await session.execute(select(func.pg_advisory_xact_lock(func.hashtext("test data"))))
     if await session.scalar(select(User.id).where(User.username == "passenger1")):
         return False
 
-    password_hash = await asyncio.to_thread(hash_password, TEST_PASSWORD)
+    password_hash = await hash_password(TEST_PASSWORD)
     passenger1, passenger2, operator1, operator2 = people = [
         User(username=username, full_name=full_name, role=role, password_hash=password_hash)
         for username, full_name, role in (
@@ -341,32 +314,21 @@ async def add_driver_reports(
     await session.flush()
 
 
-async def seed(url: URL, environment: Environment) -> bool:
-    """Load the data into the given database. Refuses in production."""
-    if environment is Environment.PRODUCTION:
-        raise SeedError("Test data has a public password, so it is never loaded in production.")
-    engine = create_async_engine(url, poolclass=NullPool, hide_parameters=True)
-    try:
-        async with AsyncSession(engine, expire_on_commit=False) as session, session.begin():
-            return await load(session)
-    except ProgrammingError as error:
-        if "UndefinedTableError" in str(error.orig):
-            raise SeedError("There are no tables yet. Run: uv run alembic upgrade head") from None
-        raise
-    except OSError:
-        raise SeedError("The database is not reachable. Run: docker compose up -d --wait") from None
-    finally:
-        await engine.dispose()
+async def seed(settings: AdminSettings) -> bool:
+    """Load the data into the configured database. Refuses in production."""
+    if settings.app_env is Environment.PRODUCTION:
+        raise CommandError("Test data has a public password, so it is never loaded in production.")
+    async with (
+        connect(settings.migrator_url()) as connection,
+        AsyncSession(connection, expire_on_commit=False) as session,
+        session.begin(),
+    ):
+        await require_latest_schema(session)
+        return await load(session)
 
 
 def main() -> None:
-    try:
-        settings = load_admin_settings()
-        loaded = asyncio.run(seed(settings.migrator_url(), settings.app_env))
-    except (ConfigurationError, SeedError) as error:
-        raise SystemExit(str(error)) from None
-
-    if loaded:
+    if asyncio.run(seed(load_admin_settings())):
         print("Test data loaded.")
     else:
         print("The test data is already there. Nothing was changed.")
@@ -374,4 +336,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    run_command(main)

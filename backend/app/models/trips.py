@@ -6,10 +6,10 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy import CheckConstraint, Index, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, HasCreatedAt, HasId, HasUpdatedAt
+from app.db.base import Base, HasCreatedAt, HasId, HasUpdatedAt, references, related
 
 if TYPE_CHECKING:
     from app.models.cases import Case
@@ -34,13 +34,13 @@ class Trip(HasId, HasCreatedAt, Base):
         Index(None, "vehicle_id", "ended_at"),
     )
 
-    passenger_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
-    vehicle_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("vehicles.id", ondelete="RESTRICT"))
+    passenger_id: Mapped[uuid.UUID] = mapped_column(references("users.id"))
+    vehicle_id: Mapped[uuid.UUID] = mapped_column(references("vehicles.id"))
     origin: Mapped[str]
     destination: Mapped[str]
     started_at: Mapped[datetime]
     ended_at: Mapped[datetime]
 
-    passenger: Mapped[User] = relationship(lazy="raise")
-    vehicle: Mapped[Vehicle] = relationship(lazy="raise")
-    cases: Mapped[list[Case]] = relationship(back_populates="trip", lazy="raise")
+    passenger: Mapped[User] = related()
+    vehicle: Mapped[Vehicle] = related()
+    cases: Mapped[list[Case]] = related(back_populates="trip")

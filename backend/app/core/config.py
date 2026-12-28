@@ -1,4 +1,4 @@
-"""Settings for the web process.
+"""Settings for the web process, and what they share with those of the commands.
 
 The web process knows only its own database password. Administrative passwords live in
 ``.env.admin`` and are read by ``app.core.admin_settings``, which web code must not import.
@@ -8,14 +8,18 @@ import os
 from collections.abc import Mapping
 from enum import StrEnum
 from pathlib import Path
-from typing import Self
+from typing import Annotated, Self
 
 from pydantic import Field, SecretStr, ValidationError, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
+from app.core.cli import CommandError
+
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 WEB_ENV_FILE = PROJECT_ROOT / ".env"
+
+WEB_ROLE = "app_user"
 
 ADMIN_SECRET_NAMES = frozenset(
     {
@@ -26,9 +30,11 @@ ADMIN_SECRET_NAMES = frozenset(
     }
 )
 
+DatabasePassword = Annotated[SecretStr, Field(min_length=16)]
 
-class ConfigurationError(Exception):
-    """The process must not start with its current settings."""
+
+class ConfigurationError(CommandError):
+    """The process must not start with its current settings or database."""
 
 
 class Environment(StrEnum):
@@ -45,34 +51,18 @@ class DatabaseEncryption(StrEnum):
     VERIFY_FULL = "verify-full"
 
 
-class DatabaseLocation(BaseSettings):
-    """Where the database is. Holds no secrets, so every kind of process may use it."""
+class CommonSettings(BaseSettings):
+    """The environment and how to reach the database. Holds no secrets."""
 
+    model_config = SettingsConfigDict(
+        env_file_encoding="utf-8", frozen=True, hide_input_in_errors=True
+    )
+
+    app_env: Environment
     db_host: str = "127.0.0.1"
     db_port: int = Field(default=5432, ge=1, le=65535)
     db_name: str = Field(default="lost_items", min_length=1)
-
-
-class WebSettings(DatabaseLocation):
-    """Everything the web process needs to start."""
-
-    model_config = SettingsConfigDict(
-        env_file=WEB_ENV_FILE,
-        env_file_encoding="utf-8",
-        extra="forbid",
-        frozen=True,
-        hide_input_in_errors=True,
-    )
-
-    app_env: Environment = Environment.DEVELOPMENT
-    db_password: SecretStr = Field(min_length=16)
-    jwt_secret: SecretStr = Field(min_length=32)
     db_ssl: DatabaseEncryption = DatabaseEncryption.DISABLE
-
-    # Uvicorn itself reads WEB_CONCURRENCY to decide how many workers it starts.
-    web_concurrency: int = Field(default=1, ge=1)
-    # Across all servers together. The startup check compares it with the database role's limit.
-    max_web_workers: int = Field(default=2, ge=1)
 
     @model_validator(mode="after")
     def require_encryption_in_production(self) -> Self:
@@ -80,25 +70,47 @@ class WebSettings(DatabaseLocation):
             raise ValueError("DB_SSL must be require or verify-full in production")
         return self
 
-    def database_url(self) -> URL:
-        """Address for ``app_user``, the only role the web process may use."""
+    @property
+    def database_is_local(self) -> bool:
+        return self.db_host in {"127.0.0.1", "::1", "localhost"}
+
+    def for_database(self, name: str) -> Self:
+        """The same settings, for another database on the same server."""
+        return self.model_copy(update={"db_name": name})
+
+    def url(self, role: str, password: SecretStr) -> URL:
         return URL.create(
             "postgresql+asyncpg",
-            username="app_user",
-            password=self.db_password.get_secret_value(),
+            username=role,
+            password=password.get_secret_value(),
             host=self.db_host,
             port=self.db_port,
             database=self.db_name,
+            query={"ssl": self.db_ssl.value},
         )
+
+
+class WebSettings(CommonSettings):
+    """Everything the web process needs to start."""
+
+    model_config = SettingsConfigDict(extra="forbid")
+
+    db_password: DatabasePassword
+    jwt_secret: SecretStr = Field(min_length=32)
+
+    # Uvicorn itself reads WEB_CONCURRENCY to decide how many workers it starts.
+    web_concurrency: int = Field(default=1, ge=1)
+    # Across all servers together
+    max_web_workers: int = Field(default=2, ge=1)
+
+    def database_url(self) -> URL:
+        return self.url(WEB_ROLE, self.db_password)
 
 
 def load_web_settings(env_file: Path | None = WEB_ENV_FILE) -> WebSettings:
     """Read and check the web settings, or raise ``ConfigurationError`` without any values."""
     reject_admin_secrets(os.environ)
-    try:
-        return WebSettings(_env_file=env_file)
-    except ValidationError as error:
-        raise ConfigurationError(describe_problems(error)) from None
+    return read_settings(WebSettings, env_file)
 
 
 def reject_admin_secrets(environment: Mapping[str, str]) -> None:
@@ -111,10 +123,15 @@ def reject_admin_secrets(environment: Mapping[str, str]) -> None:
         )
 
 
-def describe_problems(error: ValidationError) -> str:
-    """List each invalid setting by name. Values are left out because they may be secrets."""
-    lines = ["Invalid settings:"]
-    for problem in error.errors(include_input=False, include_url=False):
-        name = ".".join(str(part) for part in problem["loc"]).upper()
-        lines.append(f"  {name}: {problem['msg']}" if name else f"  {problem['msg']}")
-    return "\n".join(lines)
+def read_settings[S: CommonSettings](
+    settings_class: type[S], env_file: Path | tuple[Path, ...] | None
+) -> S:
+    """List every invalid setting by name. Values are left out because they may be secrets."""
+    try:
+        return settings_class(_env_file=env_file)
+    except ValidationError as error:
+        lines = ["Invalid settings:"]
+        for problem in error.errors(include_input=False, include_url=False):
+            name = ".".join(str(part) for part in problem["loc"]).upper()
+            lines.append(f"  {name}: {problem['msg']}" if name else f"  {problem['msg']}")
+        raise ConfigurationError("\n".join(lines)) from None

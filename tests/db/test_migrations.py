@@ -8,39 +8,18 @@ from typing import TYPE_CHECKING
 
 import pytest
 from alembic import command
-from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import URL, NullPool, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import URL, NullPool
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.db.base import Base
+from app.db.schema import alembic_config
+from tests.db.catalog import SCHEMA, read
 
 if TYPE_CHECKING:
-    from tests.db.conftest import Connect, EngineFor
-
-# One line of text for every column, rule, index and sequence
-DESCRIBE_SCHEMA = text(
-    """
-    SELECT 'column ' || c.relname || '.' || a.attname || ' '
-           || format_type(a.atttypid, a.atttypmod)
-           || ' not null=' || a.attnotnull || ' generated=' || a.attgenerated::text
-           || ' default=' || coalesce(pg_get_expr(d.adbin, d.adrelid), 'none') AS line
-      FROM pg_attribute AS a
-      JOIN pg_class AS c ON c.oid = a.attrelid AND c.relkind = 'r'
-      LEFT JOIN pg_attrdef AS d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-     WHERE c.relnamespace = 'public'::regnamespace AND a.attnum > 0 AND NOT a.attisdropped
-    UNION ALL
-    SELECT 'constraint ' || conrelid::regclass || '.' || conname || ' '
-           || pg_get_constraintdef(oid)
-      FROM pg_constraint
-     WHERE connamespace = 'public'::regnamespace AND conrelid <> 0
-    UNION ALL
-    SELECT 'index ' || indexdef FROM pg_indexes WHERE schemaname = 'public'
-    UNION ALL
-    SELECT 'sequence ' || sequencename || ' starts at ' || start_value
-      FROM pg_sequences WHERE schemaname = 'public'
-    """
-)
+    from app.core.admin_settings import AdminSettings
+    from tests.db.catalog import Facts
+    from tests.db.connections import Connect, Connection
 
 COUNT_LEFTOVERS = """
     SELECT (SELECT count(*) FROM pg_class
@@ -49,63 +28,66 @@ COUNT_LEFTOVERS = """
 """
 
 
-async def describe(engine: AsyncEngine) -> set[str]:
-    async with engine.connect() as connection:
-        lines = await connection.scalars(DESCRIBE_SCHEMA)
-        return {line for line in lines if "alembic_version" not in line}
+async def describe(connection: Connection) -> Facts:
+    """The schema without Alembic's own table, which the models do not know."""
+    facts = await read(connection, SCHEMA)
+    return {
+        name: {row for row in rows if row[0] != "alembic_version"} for name, rows in facts.items()
+    }
 
 
-def test_there_is_one_latest_migration(alembic_config: Config) -> None:
+def test_there_is_one_latest_migration() -> None:
     """Two heads mean that two branches each added a migration. Merge them first."""
-    assert len(ScriptDirectory.from_config(alembic_config).get_heads()) == 1
+    assert len(ScriptDirectory.from_config(alembic_config()).get_heads()) == 1
 
 
 @pytest.mark.usefixtures("migrated_database")
 async def test_migrations_run_down_and_up_again(
-    alembic_config: Config, connect: Connect, engine_for: EngineFor
+    admin_settings: AdminSettings, connect: Connect
 ) -> None:
-    engine = engine_for("app_migrator")
-    before = await describe(engine)
+    owner, config = await connect("app_migrator"), alembic_config(admin_settings.migrator_url())
+    before = await describe(owner)
 
     # Alembic starts its own event loop, so it needs a thread of its own here.
-    await asyncio.to_thread(command.downgrade, alembic_config, "base")
-    owner = await connect("app_migrator")
+    await asyncio.to_thread(command.downgrade, config, "base")
     leftovers = await owner.fetchval(COUNT_LEFTOVERS)
-    await asyncio.to_thread(command.upgrade, alembic_config, "head")
+    await asyncio.to_thread(command.upgrade, config, "head")
 
     assert leftovers == 0
-    assert await describe(engine) == before
+    assert await describe(owner) == before
 
 
 @pytest.fixture
-async def database_built_from_models(
-    database_url: Callable[[str], URL], connect: Connect
-) -> AsyncIterator[AsyncEngine]:
+async def built_from_models(
+    database_url: Callable[..., URL], connect: Connect
+) -> AsyncIterator[Connection]:
     """A second, temporary database that SQLAlchemy creates straight from the models."""
+    name = "models_only_test"
     postgres = await connect("postgres")
-    await postgres.execute("DROP DATABASE IF EXISTS models_only_test")
-    await postgres.execute("CREATE DATABASE models_only_test")
-    url = database_url("postgres").set(database="models_only_test")
-    engine = create_async_engine(url, poolclass=NullPool)
+    await postgres.execute(f"DROP DATABASE IF EXISTS {name}")
+    await postgres.execute(f"CREATE DATABASE {name}")
+    engine = create_async_engine(database_url("postgres", name), poolclass=NullPool)
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-
-    yield engine
-
     await engine.dispose()
-    await postgres.execute("DROP DATABASE models_only_test")
+
+    yield await connect("postgres", name)
+
+    await postgres.execute(f"DROP DATABASE {name} WITH (FORCE)")
 
 
 @pytest.mark.usefixtures("migrated_database")
 async def test_models_match_the_migrated_database(
-    engine_for: EngineFor, database_built_from_models: AsyncEngine
+    connect: Connect, built_from_models: Connection
 ) -> None:
     """Alembic misses changes to checks, computed columns and defaults. This does not."""
-    migrated = await describe(engine_for("app_migrator"))
-    modelled = await describe(database_built_from_models)
+    migrated = await describe(await connect("app_migrator"))
+    modelled = await describe(built_from_models)
 
-    assert migrated - modelled == set(), "only in the migrations"
-    assert modelled - migrated == set(), "only in the models"
+    for kind, facts in migrated.items():
+        assert facts, f"nothing to compare: {kind}"
+        assert facts - modelled[kind] == set(), f"{kind} only in the migrations"
+        assert modelled[kind] - facts == set(), f"{kind} only in the models"
 
 
 @pytest.mark.usefixtures("migrated_database")

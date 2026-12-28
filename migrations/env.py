@@ -5,18 +5,16 @@ from logging.config import fileConfig
 from typing import Any, Literal
 
 from alembic import context
-from sqlalchemy import Connection, NullPool, text
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy import Connection, text
 
 import app.models  # noqa: F401  Registers every table on Base.metadata
 from app.core.admin_settings import load_admin_settings
 from app.db.base import Base, TextEnum
+from app.db.connection import connect
+from app.db.schema import chosen_url
 
 config = context.config
 target_metadata = Base.metadata
-
-# Any fixed number. Two migration runs that use the same number cannot overlap.
-MIGRATION_LOCK_ID = 7_305_118
 
 
 def render_item(type_: str, obj: Any, autogen_context: Any) -> str | Literal[False]:  # noqa: ANN401
@@ -40,7 +38,7 @@ def run_offline() -> None:
 
 def run_with(connection: Connection) -> None:
     # Held until the connection closes. A second run gives up after the role's lock_timeout.
-    connection.execute(text("SELECT pg_advisory_lock(:id)"), {"id": MIGRATION_LOCK_ID})
+    connection.execute(text("SELECT pg_advisory_lock(hashtext('migrations'))"))
     connection.commit()
 
     context.configure(
@@ -54,20 +52,16 @@ def run_with(connection: Connection) -> None:
 
 
 async def run_online() -> None:
-    # The automated tests choose the test database here.
-    url = load_admin_settings().migrator_url(config.attributes.get("database_name"))
-    engine = create_async_engine(url, poolclass=NullPool, hide_parameters=True)
-    try:
-        async with engine.connect() as connection:
-            await connection.run_sync(run_with)
-    finally:
-        await engine.dispose()
+    url = chosen_url(config) or load_admin_settings().migrator_url()
+    async with connect(url) as connection:
+        await connection.run_sync(run_with)
 
+
+# Set only when the alembic command runs this file. Python code that does has its own logging.
+if config.cmd_opts is not None and config.config_file_name:
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 if context.is_offline_mode():
     run_offline()
 else:
-    # Tests configure their own logging.
-    if config.config_file_name and "database_name" not in config.attributes:
-        fileConfig(config.config_file_name, disable_existing_loggers=False)
     asyncio.run(run_online())

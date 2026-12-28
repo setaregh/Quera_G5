@@ -10,14 +10,13 @@ from datetime import timedelta
 from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 
-from app.core.background import BackgroundDep
 from app.db import leases
 from app.db.engine import Database
-from app.db.enums import MessageStatus, RunEndReason, RunStatus
-from app.db.leases import RunOwner, end_run, new_lease, owned_run
-from app.db.session import DatabaseDep
+from app.db.enums import RunEndReason
+from app.db.leases import RunOwner, end_run, owned_run, start_run
+from app.dependencies import BackgroundDep, DatabaseDep
 from app.main import create_app
-from app.models import Message, ModelRun
+from app.models import Message
 
 
 async def write_reply(database: Database, owner: RunOwner, reply: uuid.UUID) -> None:
@@ -29,8 +28,7 @@ async def write_reply(database: Database, owner: RunOwner, reply: uuid.UUID) -> 
             await asyncio.sleep(0.02)
     except asyncio.CancelledError:
         async with database.background_sessions() as session, owned_run(session, owner) as run:
-            (await session.get_one(Message, reply)).status = MessageStatus.INTERRUPTED
-            end_run(run, RunStatus.CANCELLED, RunEndReason.SHUTDOWN)
+            await end_run(session, run, RunEndReason.SHUTDOWN)
         raise
 
 
@@ -41,12 +39,7 @@ def build() -> FastAPI:
     @app.post("/replies/{reply}")
     async def start(reply: uuid.UUID, database: DatabaseDep, background: BackgroundDep) -> None:
         async with database.request_sessions() as session, session.begin():
-            run = ModelRun(
-                message_id=reply, worker_id=background.worker_id, lease_expires_at=new_lease()
-            )
-            session.add(run)
-            await session.flush()
-            owner = RunOwner.of(run)
+            owner = await start_run(session, message_id=reply)
         background.start(write_reply(database, owner, reply), f"reply {reply}")
 
     @app.get("/endless")

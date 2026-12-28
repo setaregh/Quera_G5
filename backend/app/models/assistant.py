@@ -4,21 +4,30 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
-    ForeignKey,
     ForeignKeyConstraint,
     Index,
     Sequence,
     UniqueConstraint,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db.base import Base, HasCreatedAt, HasId, HasUpdatedAt, TextEnum, one_of
+from app.db.base import (
+    Base,
+    HasCreatedAt,
+    HasId,
+    HasUpdatedAt,
+    HasVersion,
+    TextEnum,
+    one_of,
+    references,
+    related,
+)
 from app.db.enums import RunEndReason, RunStatus, SummaryStatus
 
 if TYPE_CHECKING:
@@ -29,7 +38,7 @@ if TYPE_CHECKING:
 Sequence("model_run_fence_seq", metadata=Base.metadata)
 
 
-class Summary(HasId, HasCreatedAt, HasUpdatedAt, Base):
+class Summary(HasId, HasVersion, HasCreatedAt, HasUpdatedAt, Base):
     """Outdated once the passenger has written after ``last_message_id``. That is not stored."""
 
     __tablename__ = "summaries"
@@ -55,7 +64,7 @@ class Summary(HasId, HasCreatedAt, HasUpdatedAt, Base):
         Index(None, "reviewed_by_id"),
     )
 
-    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cases.id", ondelete="RESTRICT"))
+    case_id: Mapped[uuid.UUID] = mapped_column(references("cases.id"))
     last_message_id: Mapped[uuid.UUID]
     status: Mapped[SummaryStatus] = mapped_column(
         TextEnum(SummaryStatus), server_default=SummaryStatus.GENERATING
@@ -63,24 +72,15 @@ class Summary(HasId, HasCreatedAt, HasUpdatedAt, Base):
     item_details: Mapped[str | None]
     open_points: Mapped[str | None]
     next_question: Mapped[str | None]
-    version: Mapped[int] = mapped_column(server_default=text("1"))
-    reviewed_by_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("users.id", ondelete="RESTRICT")
-    )
+    reviewed_by_id: Mapped[uuid.UUID | None] = mapped_column(references("users.id"))
     reviewed_at: Mapped[datetime | None]
 
-    __mapper_args__: dict[str, Any] = {  # noqa: RUF012
-        "eager_defaults": True,
-        "version_id_col": version,
-    }
-
-    case: Mapped[Case] = relationship(back_populates="summaries", lazy="raise")
-    last_message: Mapped[Message] = relationship(
-        primaryjoin="foreign(Summary.last_message_id) == Message.id",
-        lazy="raise",
+    case: Mapped[Case] = related(back_populates="summaries")
+    last_message: Mapped[Message] = related(
+        primaryjoin="foreign(Summary.last_message_id) == Message.id"
     )
-    reviewed_by: Mapped[User | None] = relationship(lazy="raise")
-    model_run: Mapped[ModelRun | None] = relationship(back_populates="summary", lazy="raise")
+    reviewed_by: Mapped[User | None] = related()
+    model_run: Mapped[ModelRun | None] = related(back_populates="summary")
 
 
 class ModelRun(HasId, HasCreatedAt, Base):
@@ -118,12 +118,8 @@ class ModelRun(HasId, HasCreatedAt, Base):
         ),
     )
 
-    summary_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("summaries.id", ondelete="RESTRICT")
-    )
-    message_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("messages.id", ondelete="RESTRICT")
-    )
+    summary_id: Mapped[uuid.UUID | None] = mapped_column(references("summaries.id"))
+    message_id: Mapped[uuid.UUID | None] = mapped_column(references("messages.id"))
     worker_id: Mapped[uuid.UUID]
     fencing_token: Mapped[int] = mapped_column(
         BigInteger, server_default=text("nextval('model_run_fence_seq')")
@@ -136,5 +132,5 @@ class ModelRun(HasId, HasCreatedAt, Base):
     input_tokens: Mapped[int | None]
     output_tokens: Mapped[int | None]
 
-    summary: Mapped[Summary | None] = relationship(back_populates="model_run", lazy="raise")
-    message: Mapped[Message | None] = relationship(back_populates="model_run", lazy="raise")
+    summary: Mapped[Summary | None] = related(back_populates="model_run")
+    message: Mapped[Message | None] = related(back_populates="model_run")

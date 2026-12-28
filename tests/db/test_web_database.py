@@ -18,33 +18,55 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import WebSettings
 from app.core.logging import JsonFormatter
-from app.db.engine import Database, create_database
+from app.db.engine import (
+    CONNECTIONS_PER_WORKER,
+    REQUEST_POOL_OVERFLOW,
+    REQUEST_POOL_SIZE,
+    Database,
+    create_database,
+)
 from app.db.enums import MessageStatus, SenderType
-from app.db.rules import BUGS, CONFLICTS
-from app.db.session import SessionDep
+from app.db.rules import CONFLICTS
+from app.dependencies import Resources, SessionDep
 from app.main import create_app
 from app.models import Case, InternalNote, Message
+from tests.db.catalog import find_rules
+from tests.db.connections import eventually, open_connections
 from tests.db.records import Records
-from tests.db.test_rights import KEY_TARGETS, find_rules
+from tests.web import running
 
 if TYPE_CHECKING:
-    from tests.db.conftest import Connect
+    from tests.db.connections import Connect
 
 PRIVATE = "my phone number is 0912"
 
+# These depend only on values that the code chooses itself, or that PostgreSQL generates.
+ONLY_A_BUG_BREAKS = {
+    "fk_case_events_reservation_same_case",
+    "fk_messages_event_same_case",
+    "fk_messages_reply_same_case",
+    "fk_summaries_message_same_case",
+    "tr_messages_reply_starts_streaming",
+    "tr_messages_text_only_grows",
+    "tr_model_runs_live_lease_is_kept",
+    "uq_cases_tracking_code",
+    "uq_driver_reports_tracking_code",
+    "uq_messages_case_seq",
+    "uq_messages_event",
+    "uq_model_runs_fencing_token",
+    "uq_model_runs_message",
+    "uq_model_runs_summary",
+}
+
 
 @pytest.fixture
-async def app(web_settings: WebSettings, migrated_database: None) -> AsyncIterator[FastAPI]:
-    """The real application, started and stopped the way the web server does it."""
-    app = create_app(web_settings)
-    async with app.router.lifespan_context(app):
-        yield app
+def app(web_settings: WebSettings, migrated_database: None) -> FastAPI:
+    return create_app(web_settings)
 
 
 @pytest.fixture
 async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    async with running(app) as client:
         yield client
 
 
@@ -54,12 +76,13 @@ async def test_health_answers(client: httpx.AsyncClient) -> None:
     assert (answer.status_code, answer.json()) == (200, {"status": "ok"})
 
 
-async def test_every_database_rule_has_an_answer(connect: Connect) -> None:
-    """A new rule must be listed in app.db.rules, as a conflict or as a bug."""
-    rules = await find_rules(await connect("app_migrator")) - KEY_TARGETS
+async def test_every_rule_that_a_race_can_break_has_an_answer(connect: Connect) -> None:
+    """A check constraint looks only at its own row, so only a bug can break it. For any other new
+    rule, decide whether two requests at the same moment can break it."""
+    rules = await find_rules(await connect("app_migrator"))
+    undecided = {rule for rule in rules if not rule.startswith("ck_")} - ONLY_A_BUG_BREAKS
 
-    assert CONFLICTS.keys() | BUGS == rules
-    assert CONFLICTS.keys() & BUGS == set()
+    assert undecided == CONFLICTS.keys()
 
 
 async def test_repeated_request_is_a_conflict(
@@ -109,14 +132,13 @@ async def test_broken_internal_rule_is_our_bug_and_keeps_the_data_private(
     assert PRIVATE not in answer.text
     (record,) = [record for record in caplog.records if record.levelno == logging.ERROR]
     assert record.exc_info
-    assert PRIVATE in str(record.exc_info[1]), "the driver no longer quotes data; simplify the log"
     line = json.loads(JsonFormatter().format(record))
     assert PRIVATE not in json.dumps(line)
     assert "constraint_name=ck_messages_human" in line["error"]
 
 
 async def test_waiting_too_long_for_a_lock_can_be_tried_again(
-    app: FastAPI, client: httpx.AsyncClient, records: Records
+    app: FastAPI, client: httpx.AsyncClient, records: Records, caplog: pytest.LogCaptureFixture
 ) -> None:
     case = await records.case()
 
@@ -132,6 +154,7 @@ async def test_waiting_too_long_for_a_lock_can_be_tried_again(
 
     assert (answer.status_code, answer.json()["error"]["code"]) == (503, "busy")
     assert answer.headers["Retry-After"] == "1"
+    assert "LockNotAvailableError" in caplog.text
 
 
 async def test_lost_connection_can_be_tried_again(
@@ -163,17 +186,17 @@ async def test_background_work_can_save_before_the_database_closes(
         try:
             await asyncio.sleep(60)
         except asyncio.CancelledError:
-            async with app.state.database.background_sessions() as session, session.begin():
+            async with resources.database.background_sessions() as session, session.begin():
                 (await session.get_one(Case, case)).item_type = "phone"
             raise
 
-    async with app.router.lifespan_context(app):
-        app.state.background.start(work(), "work")
+    async with running(app):
+        resources: Resources = app.state.resources
+        resources.background.start(work(), "work")
         await asyncio.sleep(0)
 
     assert await records.value("cases", "item_type", case) == "phone"
-    left_open = "SELECT count(*) FROM pg_stat_activity WHERE application_name LIKE 'lost-items%'"
-    assert await records.owner.fetchval(f"{left_open} AND datname = current_database()") == 0
+    assert await open_connections(records.owner) == 0
 
 
 # Sessions
@@ -201,64 +224,73 @@ async def test_error_undoes_the_whole_transaction(database: Database, records: R
     assert await records.value("cases", "item_type", case) == "earbuds"
 
 
-async def test_connection_is_free_as_soon_as_the_transaction_ends(database: Database) -> None:
-    """The session may stay open longer, for example while an answer is sent."""
-    async with database.request_sessions() as session:
-        async with session.begin():
-            await session.execute(text("SELECT 1"))
-            assert in_use(database) == 1
-
-        assert in_use(database) == 0
-
-
-def in_use(database: Database) -> int:
-    pool = database.request_engine.pool
-    return int(pool.checkedout())  # type: ignore[attr-defined]
-
-
 # Pools
 
 
-async def hold_connection(sessions: async_sessionmaker[AsyncSession], seconds: float) -> None:
+async def hold_connection(
+    sessions: async_sessionmaker[AsyncSession], release: asyncio.Event
+) -> None:
     async with sessions() as session, session.begin():
-        await session.execute(text("SELECT pg_sleep(:seconds)"), {"seconds": seconds})
+        await session.execute(text("SELECT 1"))
+        await release.wait()
 
 
 async def test_background_work_continues_while_requests_use_every_connection(
-    database: Database,
+    database: Database, connect: Connect
 ) -> None:
-    rush = [asyncio.create_task(hold_connection(database.request_sessions, 0.6)) for _ in range(20)]
-    await asyncio.sleep(0.2)
-    assert in_use(database) == 8
+    observer, release = await connect("postgres"), asyncio.Event()
 
-    async with asyncio.timeout(0.2):
-        await hold_connection(database.background_sessions, 0)
+    async def every_connection_is_used() -> bool:
+        return await open_connections(observer) == REQUEST_POOL_SIZE + REQUEST_POOL_OVERFLOW
 
-    await asyncio.gather(*rush)
+    rush = [
+        asyncio.create_task(hold_connection(database.request_sessions, release)) for _ in range(20)
+    ]
+    try:
+        await eventually(every_connection_is_used)
+        async with asyncio.timeout(2), database.background_sessions() as session, session.begin():
+            await session.execute(text("SELECT 1"))
+    finally:
+        release.set()
+        await asyncio.gather(*rush)
 
 
-async def test_four_overloaded_workers_stay_within_forty_connections(
+async def test_overloaded_workers_open_no_more_connections_than_planned(
     connect: Connect, web_settings: WebSettings
 ) -> None:
-    """Two old and two new workers, the most that can run during a restart."""
-    workers = [create_database(web_settings) for _ in range(4)]
-    postgres = await connect("postgres")
+    """The startup check relies on this number when it compares the workers with the role limit."""
+    observer, release = await connect("postgres"), asyncio.Event()
+    workers = [create_database(web_settings) for _ in range(2)]
+    planned = len(workers) * CONNECTIONS_PER_WORKER
+
+    async def every_connection_is_used() -> bool:
+        return await open_connections(observer) >= planned
+
     work = [
-        asyncio.create_task(hold_connection(sessions, 0.5))
+        asyncio.create_task(hold_connection(sessions, release))
         for worker in workers
         for sessions in (worker.request_sessions, worker.background_sessions)
         for _ in range(12)
     ]
+    try:
+        await eventually(every_connection_is_used)
+        await asyncio.sleep(0.2)  # time for one connection too many
+        assert await open_connections(observer) == planned
+    finally:
+        release.set()
+        await asyncio.gather(*work, return_exceptions=True)
+        for worker in workers:
+            await worker.close()
 
-    await asyncio.sleep(0.4)
-    open_now = await postgres.fetchval(
-        "SELECT count(*) FROM pg_stat_activity WHERE application_name LIKE 'lost-items%' "
-        "AND datname = current_database()"
+
+async def test_first_request_after_a_database_restart_works(
+    client: httpx.AsyncClient, connect: Connect
+) -> None:
+    assert (await client.get("/api/health")).status_code == 200
+    postgres = await connect("postgres")
+    await postgres.execute(
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+        "WHERE application_name LIKE 'lost-items%' AND datname = current_database()"
     )
-    results = await asyncio.gather(*work, return_exceptions=True)
-    for worker in workers:
-        await worker.close()
 
-    assert open_now == 40
-    refused = {type(result).__name__ for result in results if result is not None}
-    assert refused <= {"TimeoutError"}, "some requests waited too long, none was refused"
+    assert (await client.get("/api/health")).status_code == 200

@@ -2,14 +2,10 @@
 
 from dataclasses import dataclass
 
-from sqlalchemy.ext.asyncio import (
-    AsyncEngine,
-    AsyncSession,
-    async_sessionmaker,
-    create_async_engine,
-)
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.config import WebSettings
+from app.db.connection import create_engine
 
 REQUEST_POOL_SIZE = 5
 REQUEST_POOL_OVERFLOW = 3
@@ -18,7 +14,6 @@ REQUEST_POOL_WAIT_SECONDS = 5
 BACKGROUND_POOL_SIZE = 2
 BACKGROUND_POOL_WAIT_SECONDS = 3
 
-# Changing a pool changes this, and the limit of the app_user role must still cover it.
 CONNECTIONS_PER_WORKER = REQUEST_POOL_SIZE + REQUEST_POOL_OVERFLOW + BACKGROUND_POOL_SIZE
 
 
@@ -44,17 +39,14 @@ def create_database(settings: WebSettings) -> Database:
     """Create the pools. No connection is opened until one is needed."""
 
     def engine(size: int, overflow: int, wait: float, name: str) -> AsyncEngine:
-        return create_async_engine(
+        return create_engine(
             settings.database_url(),
             pool_size=size,
             max_overflow=overflow,
             pool_timeout=wait,
             pool_pre_ping=True,
-            pool_recycle=1800,
-            hide_parameters=True,
             connect_args={
                 "timeout": 5,
-                "ssl": settings.db_ssl.value,
                 "server_settings": {"application_name": f"lost-items {name}"},
             },
         )
