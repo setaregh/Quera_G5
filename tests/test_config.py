@@ -1,5 +1,6 @@
 """The settings refuse missing, weak or misplaced secrets, and never reveal them."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from app.core.config import (
     PROJECT_ROOT,
     ConfigurationError,
     Environment,
+    WebSettings,
     load_web_settings,
 )
 
@@ -115,6 +117,26 @@ def test_admin_constant_covers_every_admin_password() -> None:
     passwords = {name.upper() for name in AdminSettings.model_fields if name.endswith("password")}
 
     assert passwords == ADMIN_SECRET_NAMES
+
+
+@pytest.mark.usefixtures("web_secrets")
+def test_production_needs_an_encrypted_database_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_ENV", "production")
+    with pytest.raises(ConfigurationError, match="DB_SSL"):
+        load_web_settings(env_file=None)
+
+    monkeypatch.setenv("DB_SSL", "verify-full")
+    load_web_settings(env_file=None)
+
+
+def test_example_file_lists_every_web_setting() -> None:
+    text = (PROJECT_ROOT / ".env.example").read_text(encoding="utf-8")
+    listed = set(re.findall(r"^([A-Z_]+)=", text, re.MULTILINE))
+
+    # Uvicorn reads this one from the real environment, never from the file.
+    assert listed == {name.upper() for name in WebSettings.model_fields} - {"WEB_CONCURRENCY"}
 
 
 @pytest.mark.parametrize("file_name", [".env.example", ".env.admin.example"])

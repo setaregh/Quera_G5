@@ -15,8 +15,9 @@ from sqlalchemy import URL, NullPool
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.core.admin_settings import load_admin_settings
-from app.core.config import PROJECT_ROOT, load_web_settings
+from app.core.config import PROJECT_ROOT, WebSettings, load_web_settings
 from app.db.base import Base
+from app.db.engine import Database, create_database
 from scripts.reset_dev_db import ResetRefusedError, remove_everything
 from tests.db.records import Records
 
@@ -135,3 +136,17 @@ async def tables(migrated_database: None, connect: Connect) -> AsyncIterator[Non
 @pytest.fixture
 async def records(tables: None, connect: Connect) -> Records:
     return Records(web=await connect("app_user"), owner=await connect("app_migrator"))
+
+
+@pytest.fixture(scope="session")
+def web_settings(database_url: Callable[[str], URL]) -> WebSettings:
+    """The settings of a web process that uses the test database."""
+    return load_web_settings().model_copy(update={"db_name": database_url("app_user").database})
+
+
+@pytest.fixture
+async def database(web_settings: WebSettings) -> AsyncIterator[Database]:
+    """The two connection pools of one web process."""
+    database = create_database(web_settings)
+    yield database
+    await database.close()

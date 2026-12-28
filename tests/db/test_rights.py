@@ -15,7 +15,7 @@ import pytest
 from tests.db.records import Records
 
 if TYPE_CHECKING:
-    from tests.db.conftest import Connect
+    from tests.db.conftest import Connect, Connection
 
 DENIED = asyncpg.InsufficientPrivilegeError
 APP_ROLES = ("app_user", "app_provisioner", "app_readonly")
@@ -251,11 +251,9 @@ async def test_deleting_a_row_never_deletes_others(connect: Connect) -> None:
     assert [row["conname"] for row in cascading] == []
 
 
-@pytest.mark.usefixtures("migrated_database")
-async def test_every_rule_has_a_test(connect: Connect) -> None:
-    """A new rule needs a test that breaks it and names it."""
-    owner = await connect("app_migrator")
-    rows = await owner.fetch(
+async def find_rules(connection: Connection) -> set[str]:
+    """The name of every rule in the database that a write can break."""
+    rows = await connection.fetch(
         """
         SELECT conname AS name FROM pg_constraint
          WHERE connamespace = 'public'::regnamespace AND conrelid <> 0
@@ -268,11 +266,18 @@ async def test_every_rule_has_a_test(connect: Connect) -> None:
         SELECT tgname FROM pg_trigger WHERE NOT tgisinternal
         """
     )
+    return {row["name"] for row in rows}
+
+
+@pytest.mark.usefixtures("migrated_database")
+async def test_every_rule_has_a_test(connect: Connect) -> None:
+    """A new rule needs a test that breaks it and names it."""
+    rules = await find_rules(await connect("app_migrator"))
     tests = "".join(
         path.read_text(encoding="utf-8") for path in Path(__file__).parent.glob("test_*_rules.py")
     )
 
-    untested = {row["name"] for row in rows if f'"{row["name"]}"' not in tests} - KEY_TARGETS
+    untested = {rule for rule in rules if f'"{rule}"' not in tests} - KEY_TARGETS
 
     assert untested == set()
 
