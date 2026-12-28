@@ -124,7 +124,9 @@ To change the schema:
    `GRANT SELECT (column)`, or every load of that table fails.
    If you limit inserts to some columns, include every nullable one. SQLAlchemy names them all.
 5. Write one SQL statement per `op.execute`. The driver refuses several at once.
-6. Run the tests. They compare the models with the migrated database and list any difference.
+6. Update the tests. A new rule needs a test that breaks it, and a new table or column needs its rights
+   listed in `tests/db/test_rights.py`. Both are checked for you.
+7. Run the tests. They also compare the models with the migrated database and list any difference.
 
 Never edit a migration that is already in `main`. Add a new one. If the tests report two latest
 migrations, run `uv run alembic merge heads -m "merge migrations"`.
@@ -155,6 +157,40 @@ docker compose -f compose.yaml up -d --wait
 
 The server log leaves out row contents when a write breaks a rule. The Python error for the same
 event still contains them in `error.detail`, so never log or return that value.
+
+## Tests
+
+| Command | Runs |
+|---|---|
+| `uv run pytest` | Everything. Needs the database container. |
+| `uv run pytest -m "not db"` | Only tests that need no database |
+| `uv run pytest -k reservation` | Tests with "reservation" in their name |
+
+The tests rebuild `lost_items_test` from the migrations on every run. Do not keep anything in it.
+
+| File in `tests/db/` | Checks |
+|---|---|
+| `test_item_rules.py` | Reservations and merging, also at the same time |
+| `test_message_rules.py` | Saved messages, replies, notes and summaries |
+| `test_case_rules.py` | Cases, accepting them, and the history |
+| `test_ai_run_rules.py` | Leases and results of AI calls |
+| `test_rights.py` | Every right of every role, exactly |
+| `test_migrations.py`, `test_models.py`, `test_roles.py` | The schema, the models and the database roles |
+
+To test a database rule, ask for the `records` fixture. It adds valid rows as the web role, so a test
+states only what it changes:
+
+```python
+async def test_reserved_item_cannot_be_reserved_again(records: Records) -> None:
+    item = await records.item()
+    await records.reservation(item)
+
+    with refused_by("uq_reservations_one_live_per_item"):
+        await records.reservation(item)
+```
+
+`refused_by` checks which rule refused the write, so a test cannot pass for the wrong reason. To test
+two requests at the same time, use `race`. It fails unless the two really overlapped.
 
 ## Packages
 
