@@ -4,8 +4,8 @@ A web application for tracking items left behind after a ride. Passengers report
 chat, an assistant asks follow-up questions, and support operators match the report with what
 drivers have found.
 
-**Status:** project setup, the database and its tables. API features and the frontend are not built
-yet.
+**Status:** project setup, the database with its tables, and test data. API features and the frontend
+are not built yet.
 
 ## Requirements
 
@@ -48,7 +48,13 @@ Run these from the repository root.
    uv run alembic upgrade head
    ```
 
-6. Start the backend:
+6. Load the test data:
+
+   ```bash
+   uv run python -m migrations.seed
+   ```
+
+7. Start the backend:
 
    ```bash
    uv run uvicorn --factory app.main:create_app --reload
@@ -56,6 +62,34 @@ Run these from the repository root.
 
 The API documentation is then at <http://127.0.0.1:8000/docs>. If a setting is missing or too weak,
 the backend stops and names it.
+
+## Test accounts
+
+The test data creates four accounts. They all use the password `lost-items-demo`.
+
+| Username | Role | Useful for |
+|---|---|---|
+| `passenger1` | Passenger | Case C-14, from the ride that ended at 19:24 |
+| `passenger2` | Passenger | Case C-15, from the ride that ended at 19:51 in the same car |
+| `operator1` | Operator | Responsible for C-14 and C-20 |
+| `operator2` | Operator | Responsible for C-15 |
+
+C-16 to C-19 are four chats with the assistant. The driver reports F-71 and F-82 describe the same
+object but are not merged yet, and F-93 is a different one from another car.
+
+Logging in is not built yet.
+
+## Start again with fresh data
+
+```bash
+uv run python -m scripts.reset_dev_db
+```
+
+This deletes everything in your development database, creates the tables and loads the test data. It
+asks first, and it refuses to run outside development or on a database on another machine. Stop the
+backend before you run it.
+
+The automated tests use their own database and rebuild it on every run, so it never needs a reset.
 
 ## Check your work
 
