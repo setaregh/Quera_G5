@@ -163,12 +163,43 @@ when someone reports a problem.
 - Work outside a request uses `database.background_sessions`. It has its own two connections, so many
   requests at once cannot hold it up.
 
+### Work that continues after the answer
+
+Ask for `BackgroundDep` and start a task. Do not use `asyncio.create_task` or FastAPI's own
+`BackgroundTasks`, because nothing would stop them properly.
+
 ```python
-async with database.background_sessions() as session, session.begin():
-    ...
+background.start(write_reply(database, owner, reply_id), f"reply {reply_id}")
 ```
 
-Stopping background work when the server shuts down is not built yet.
+The name appears in the log, together with the ID of the request that started the work. An error is
+logged too.
+
+When the server stops, each task receives `asyncio.CancelledError`. Catch it to save the last state,
+then raise it again. All tasks together have 5 seconds for this.
+
+### AI runs
+
+Only one worker may write the result of an AI call. It holds a lease of 15 seconds, and
+`app.db.leases` checks and renews that lease on every write.
+
+| Step | Use |
+|---|---|
+| Create the run | `ModelRun(message_id=..., worker_id=background.worker_id, lease_expires_at=new_lease())` |
+| Remember who owns it, after saving | `owner = RunOwner.of(run)` |
+| Save the next piece of text | `async with session, owned_run(session, owner):` |
+| Renew the lease while the AI is silent | The same, with nothing inside, every 5 seconds |
+| Write the last piece | `owned_run(session, owner, case_id=case_id)`, then `end_run(run, status, reason)` |
+
+- **`OwnershipLostError` means stop.** Cancel the AI call and write nothing more. The reply was ended
+  by someone else, or the lease ran out.
+- **Never call the AI provider inside `owned_run`.** It is a transaction and holds a lock.
+- **To stop a run from outside,** such as when an operator takes over, call `lock_case`, then
+  `lock_model_run`, then `end_run` with the status `cancelled`. No owner is needed.
+- **Runs without a worker end by themselves.** Every web process looks for expired leases when it
+  starts and every 10 seconds. It marks the reply as interrupted, or the summary as failed.
+
+`write_reply` in `tests/db/shutdown_app.py` is a small complete worker, without the AI call.
 
 ## Private data
 

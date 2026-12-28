@@ -57,7 +57,7 @@ Run these from the repository root.
 7. Start the backend:
 
    ```bash
-   uv run uvicorn --factory app.main:create_app --reload
+   uv run uvicorn --factory app.main:create_app --reload --timeout-graceful-shutdown 10
    ```
 
 Open <http://127.0.0.1:8000/api/health> to see that it works. The API documentation is at

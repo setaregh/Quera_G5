@@ -7,13 +7,13 @@ Follow the [README](../README.md) first to install the project and start the bac
 | Path | Contents |
 |---|---|
 | `backend/app/main.py` | Builds the web application |
-| `backend/app/core/` | Settings, errors, logging and password hashing |
+| `backend/app/core/` | Settings, errors, logging, background work and password hashing |
 | `backend/app/modules/` | One folder per feature. See [Building a feature](team-integration.md). |
 | `compose.yaml` | The PostgreSQL container, safe for production |
 | `compose.override.yaml` | Opens a local port, in development only |
 | `docker/postgres/` | Creates the database roles and databases on first start |
 | `backend/app/models/` | The database models |
-| `backend/app/db/` | Connections, sessions, locks, rule answers and the lists of allowed values |
+| `backend/app/db/` | Connections, sessions, locks, AI run leases, rule answers and the lists of allowed values |
 | `migrations/` | Every change to the database schema, in order, and the test data in `seed.py` |
 | `scripts/` | Commands for developers |
 | `tests/` | Automated tests. Those in `tests/db/` need the database container. |
@@ -202,7 +202,8 @@ The tests rebuild `lost_items_test` from the migrations on every run. Do not kee
 | `test_item_rules.py` | Reservations and merging, also at the same time |
 | `test_message_rules.py` | Saved messages, replies, notes and summaries |
 | `test_case_rules.py` | Cases, accepting them, and the history |
-| `test_ai_run_rules.py` | Leases and results of AI calls |
+| `test_ai_run_rules.py`, `test_leases.py` | Leases and results of AI calls |
+| `test_shutdown.py` | Stopping and killing a real server in the middle of a reply |
 | `test_rights.py` | Every right of every role, exactly |
 | `test_web_database.py`, `test_locks.py`, `test_startup.py` | Requests, sessions, pools, locks and startup checks |
 | `test_migrations.py`, `test_models.py`, `test_roles.py` | The schema, the models and the database roles |
