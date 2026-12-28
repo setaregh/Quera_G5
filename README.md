@@ -4,11 +4,13 @@ A web application for tracking items left behind after a ride. Passengers report
 chat, an assistant asks follow-up questions, and support operators match the report with what
 drivers have found.
 
-**Status:** project setup only. The database, API features and frontend are not built yet.
+**Status:** project setup and the database container. Tables, API features and the frontend are not
+built yet.
 
 ## Requirements
 
 - [uv](https://docs.astral.sh/uv/getting-started/installation/). It installs Python 3.13 for you.
+- [Docker](https://docs.docker.com/get-started/get-docker/) with Compose, for the database.
 
 ## Set up
 
@@ -20,19 +22,27 @@ Run these from the repository root.
    uv sync
    ```
 
-2. Create your settings file:
+2. Create your two settings files:
 
    ```bash
    cp .env.example .env
+   cp .env.admin.example .env.admin
    ```
 
-3. Fill in `DB_PASSWORD` and `JWT_SECRET` in `.env`. This prints a value you can use:
+3. Fill in the empty values: two in `.env` and three in `.env.admin`. Use a different one for each.
+   This prints five you can use:
 
    ```bash
-   uv run python -c "import secrets; print(secrets.token_urlsafe(32))"
+   uv run python -c "import secrets; [print(secrets.token_urlsafe(32)) for _ in range(5)]"
    ```
 
-4. Start the backend:
+4. Start the database and wait until it is ready:
+
+   ```bash
+   docker compose up -d --wait
+   ```
+
+5. Start the backend:
 
    ```bash
    uv run uvicorn --factory app.main:create_app --reload
@@ -50,8 +60,10 @@ uv run mypy
 uv run pytest
 ```
 
-All four must pass before a pull request is merged.
+All four must pass before a pull request is merged. The tests need the database container. Without it,
+run `uv run pytest -m "not db"` for the rest.
 
 ## Documentation
 
-- [Development guide](docs/development-guide.md): branches, commits, settings and packages.
+- [Development guide](docs/development-guide.md): branches, commits, settings, database and
+  packages.

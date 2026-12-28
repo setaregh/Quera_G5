@@ -1,0 +1,37 @@
+# PostgreSQL. This file alone is safe for production: it publishes no port.
+# In development, Compose also loads compose.override.yaml, which opens a local port.
+name: lost-items
+
+services:
+  db:
+    image: postgres:18.7
+    restart: unless-stopped
+    stop_grace_period: 60s
+    entrypoint: ["sh", "/opt/lost-items/entrypoint.sh"]
+    # "terse" keeps row contents out of the log when a write breaks a rule.
+    command: ["postgres", "-c", "log_error_verbosity=terse"]
+    # Administrative passwords. Compose stops if this file is missing.
+    env_file: .env.admin
+    environment:
+      DB_NAME: ${DB_NAME:-lost_items}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./docker/postgres:/opt/lost-items:ro
+      - ./docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    networks: [private]
+    healthcheck:
+      # The second command works only after the first-start SQL has finished completely.
+      test:
+        - CMD-SHELL
+        - pg_isready -q -h 127.0.0.1 -U postgres && psql -q -U app_readonly -d "$${DB_NAME}_test" -c "SELECT 1"
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+networks:
+  private:
+
+volumes:
+  postgres_data:
