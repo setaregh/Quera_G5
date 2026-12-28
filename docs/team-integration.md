@@ -181,7 +181,8 @@ then raise it again. All tasks together have 5 seconds for this.
 ### AI runs
 
 Only one worker may write the result of an AI call. It holds a lease of 15 seconds, and
-`app.db.leases` checks and renews that lease on every write.
+`app.db.leases` checks and renews that lease on every write. See
+[decision 5](decisions/0005-leases-for-ai-runs.md).
 
 | Step | Use |
 |---|---|
@@ -212,6 +213,7 @@ Only one worker may write the result of an AI call. It holds a lease of 15 secon
 
 ## Before you open a pull request
 
+- [ ] The points for your feature in [Security](security.md#what-each-feature-must-do) are covered.
 - [ ] The four checks in the [README](../README.md#check-your-work) pass.
 - [ ] Each service function has a test, also for a user who may not do it.
 - [ ] A repeated request changes nothing and gets the first answer again.

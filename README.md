@@ -107,7 +107,10 @@ run `uv run pytest -m "not db"` for the rest.
 ## Documentation
 
 - [Building a feature](docs/team-integration.md): **start here** to write a feature.
+- [Architecture](docs/architecture.md): the parts, and the path of a change.
+- [Decisions](docs/decisions/README.md): why it is built this way.
 - [Database](docs/database.md): tables, rules and how to use the models.
+- [Security](docs/security.md): protections, and what each feature must do.
 - [Operations](docs/operations.md): starting, stopping, backup and recovery.
 - [Development guide](docs/development-guide.md): branches, commits, settings, migrations
   and packages.
