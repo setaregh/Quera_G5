@@ -15,7 +15,7 @@ Follow the [README](../README.md) first to install the project and start the bac
 | `backend/app/models/` | The database models |
 | `backend/app/db/` | Connections, sessions, locks, AI run leases, rule answers and the lists of allowed values |
 | `migrations/` | Every change to the database schema, in order, and the test data in `seed.py` |
-| `scripts/` | Commands for developers |
+| `scripts/` | Commands for reset, backup, restore and checking the data |
 | `tests/` | Automated tests. Those in `tests/db/` need the database container. |
 | `pyproject.toml` | Packages, and the rules for lint, types and tests |
 | `uv.lock` | Exact package versions. Always commit it. |
@@ -94,6 +94,8 @@ PostgreSQL 18 runs in Docker. The backend runs on your machine.
 | Stop, and keep the data | `docker compose stop` |
 | Load the test data | `uv run python -m migrations.seed` |
 | Delete everything and start again | `uv run python -m scripts.reset_dev_db` |
+| Save a copy, or restore one | See [Operations](operations.md#back-up) |
+| Look for problems in the stored data | `uv run python -m scripts.check_integrity` |
 | View the log | `docker compose logs -f db` |
 | Open a console | `docker compose exec db psql -U postgres -d lost_items` |
 
@@ -158,7 +160,7 @@ To change the schema:
 Never edit a migration that is already in `main`. Add a new one. If the tests report two latest
 migrations, run `uv run alembic merge heads -m "merge migrations"`.
 
-In production, make a backup first, and never downgrade. That would delete data.
+In production, [make a backup](operations.md#back-up) first, and never downgrade. That would delete data.
 
 ### When something goes wrong
 
@@ -204,6 +206,7 @@ The tests rebuild `lost_items_test` from the migrations on every run. Do not kee
 | `test_case_rules.py` | Cases, accepting them, and the history |
 | `test_ai_run_rules.py`, `test_leases.py` | Leases and results of AI calls |
 | `test_shutdown.py` | Stopping and killing a real server in the middle of a reply |
+| `test_backup.py`, `test_integrity.py` | Backup, restore, and the search for problems in the data |
 | `test_rights.py` | Every right of every role, exactly |
 | `test_web_database.py`, `test_locks.py`, `test_startup.py` | Requests, sessions, pools, locks and startup checks |
 | `test_migrations.py`, `test_models.py`, `test_roles.py` | The schema, the models and the database roles |

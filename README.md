@@ -108,5 +108,6 @@ run `uv run pytest -m "not db"` for the rest.
 
 - [Building a feature](docs/team-integration.md): **start here** to write a feature.
 - [Database](docs/database.md): tables, rules and how to use the models.
+- [Operations](docs/operations.md): starting, stopping, backup and recovery.
 - [Development guide](docs/development-guide.md): branches, commits, settings, migrations
   and packages.
