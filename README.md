@@ -4,8 +4,8 @@ A web application for tracking items left behind after a ride. Passengers report
 chat, an assistant asks follow-up questions, and support operators match the report with what
 drivers have found.
 
-**Status:** project setup, the database with its tables, and test data. API features and the frontend
-are not built yet.
+**Status:** the backend foundation is ready: database, tables, test data, sessions and error handling.
+The features and the frontend are not built yet.
 
 ## Requirements
 
@@ -60,8 +60,9 @@ Run these from the repository root.
    uv run uvicorn --factory app.main:create_app --reload
    ```
 
-The API documentation is then at <http://127.0.0.1:8000/docs>. If a setting is missing or too weak,
-the backend stops and names it.
+Open <http://127.0.0.1:8000/api/health> to see that it works. The API documentation is at
+<http://127.0.0.1:8000/docs>. If something in the setup is wrong, the backend does not start and says
+what to do.
 
 ## Test accounts
 
@@ -105,6 +106,7 @@ run `uv run pytest -m "not db"` for the rest.
 
 ## Documentation
 
+- [Building a feature](docs/team-integration.md): **start here** to write a feature.
 - [Database](docs/database.md): tables, rules and how to use the models.
 - [Development guide](docs/development-guide.md): branches, commits, settings, migrations
   and packages.
