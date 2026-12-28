@@ -37,3 +37,65 @@ seconds from Compose.
 
 **If the process is killed or crashes,** its AI replies still look active. The next backend process, or
 another one that is running, ends them within 25 seconds. The passenger can then try again.
+
+## Back up
+
+```bash
+uv run python -m scripts.backup
+```
+
+This saves `backups/<database>-<time in UTC>.dump` and checks that the file can be read. The backend can
+keep running. If anything fails, no file is left behind.
+
+- **Make one every day, and before every migration in production.** Nothing does this automatically yet.
+- **Keep it encrypted, and on another machine.** The file is compressed but not encrypted, and holds
+  every chat and password hash. Only the user who made it can read it.
+- **A Docker volume is not a backup.** `docker compose down -v` deletes it.
+
+The team still has to decide how much data may be lost, how long backups are kept, and who can read
+them. Daily backups can lose up to a day of work.
+
+## Recover
+
+1. Stop the backend.
+2. Restore the backup into a **new** database:
+
+   ```bash
+   uv run python -m scripts.restore backups/<file>.dump lost_items_restored
+   ```
+
+   This also runs the integrity check, and says whether the schema needs an update.
+3. Set `DB_NAME=lost_items_restored` in `.env`, and start the backend.
+4. Keep the old database until you are sure that the new one is complete.
+
+The command never changes an existing database. If the restore fails, it removes the new one again.
+Restore only files that you made yourself.
+
+Practise this once a month. A backup that was never restored may not work.
+
+> **Do not restore by hand with `pg_restore`** after running `default-rights.sql`. The web role could
+> then read password hashes in the copy, because restoring adds rights but removes none.
+
+These commands work with the PostgreSQL container on the same machine. They refuse to run if `DB_HOST`
+is another server.
+
+## Check the stored data
+
+```bash
+uv run python -m scripts.check_integrity
+```
+
+It changes nothing, prints only IDs, and exits with 1 if it finds something. PostgreSQL already prevents
+most mistakes. This looks for the ones it cannot prevent:
+
+| Finding | Likely cause |
+|---|---|
+| Event that the passenger was never told about | A service saved an event without its chat message |
+| Closed case that still holds an item | A service closed a case without ending its reservation |
+| Case closed as delivered, although nothing was delivered | A service skipped the reservation |
+| AI run without a worker that nothing has ended | No backend process is running |
+| Complete reply whose AI run did not succeed | A worker wrote without `owned_run` |
+| Case assigned to someone who is not an operator | A missing role check, or a changed role |
+| Trip of someone who is not a passenger | Wrong imported data |
+
+Find the bug first. Then correct the data with a migration, so that the change is reviewed and recorded.

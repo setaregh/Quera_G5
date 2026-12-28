@@ -22,8 +22,8 @@ CREATE ROLE app_user LOGIN PASSWORD :'app_password'
 CREATE ROLE app_provisioner NOLOGIN
     NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 2;
 
--- Backups and inspection.
-CREATE ROLE app_readonly LOGIN PASSWORD :'readonly_password'
+-- Backups and inspection. May log in only at the end of this file.
+CREATE ROLE app_readonly NOLOGIN PASSWORD :'readonly_password'
     NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 5;
 
 -- Safety limits. A session can change its own, so these are not a security boundary.
@@ -39,7 +39,11 @@ CREATE DATABASE :"test_db_name";
 
 \connect :"db_name"
 \ir /opt/lost-items/database-grants.sql
+\ir /opt/lost-items/default-rights.sql
 
--- The health check connects to this database, so it must stay last.
 \connect :"test_db_name"
 \ir /opt/lost-items/database-grants.sql
+\ir /opt/lost-items/default-rights.sql
+
+-- The health check logs in as this role, so it passes only if everything above succeeded.
+ALTER ROLE app_readonly LOGIN;

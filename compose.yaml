@@ -21,10 +21,11 @@ services:
       - ./docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
     networks: [private]
     healthcheck:
-      # The second command works only after the first-start SQL has finished completely.
+      # The second command works only after the first-start SQL has finished completely. It uses no
+      # test database, because a restored database has none.
       test:
         - CMD-SHELL
-        - pg_isready -q -h 127.0.0.1 -U postgres && psql -q -U app_readonly -d "$${DB_NAME}_test" -c "SELECT 1"
+        - pg_isready -q -h 127.0.0.1 -U postgres && psql -q -U app_readonly -d "$${DB_NAME}" -c "SELECT 1"
       interval: 5s
       timeout: 5s
       retries: 5

@@ -17,8 +17,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.core.admin_settings import AdminSettings, load_admin_settings
 from app.core.config import PROJECT_ROOT, ConfigurationError, Environment
 from migrations.seed import SeedError, seed
-
-LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
+from scripts.container import LOCAL_HOSTS
 
 # Works even when the database was left by a migration that this branch does not have, which
 # "alembic downgrade" cannot undo.

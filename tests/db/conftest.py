@@ -14,7 +14,7 @@ from alembic.config import Config
 from sqlalchemy import URL, NullPool
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from app.core.admin_settings import load_admin_settings
+from app.core.admin_settings import AdminSettings, load_admin_settings
 from app.core.config import PROJECT_ROOT, WebSettings, load_web_settings
 from app.db.base import Base
 from app.db.engine import Database, create_database
@@ -142,6 +142,12 @@ async def records(tables: None, connect: Connect) -> Records:
 def web_settings(database_url: Callable[[str], URL]) -> WebSettings:
     """The settings of a web process that uses the test database."""
     return load_web_settings().model_copy(update={"db_name": database_url("app_user").database})
+
+
+@pytest.fixture(scope="session")
+def admin_settings(database_url: Callable[[str], URL]) -> AdminSettings:
+    """The settings of a script that works on the test database."""
+    return load_admin_settings().model_copy(update={"db_name": database_url("postgres").database})
 
 
 @pytest.fixture
