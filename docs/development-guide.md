@@ -11,6 +11,9 @@ Follow the [README](../README.md) first to install the project and start the bac
 | `compose.yaml` | The PostgreSQL container, safe for production |
 | `compose.override.yaml` | Opens a local port, in development only |
 | `docker/postgres/` | Creates the database roles and databases on first start |
+| `backend/app/models/` | The database models |
+| `backend/app/db/` | What the models share, and the lists of allowed values |
+| `migrations/` | Every change to the database schema, in order |
 | `tests/` | Automated tests. Those in `tests/db/` need the database container. |
 | `pyproject.toml` | Packages, and the rules for lint, types and tests |
 | `uv.lock` | Exact package versions. Always commit it. |
@@ -97,8 +100,41 @@ The built-in `postgres` superuser is for the first start, recovery and this cont
 A new table automatically lets `app_user` read and add rows, and nothing else. This applies only to
 objects that `app_migrator` creates, so always run migrations as that role.
 
+See [Database](database.md) for the tables and rules.
+
+### Migrations
+
+| Task | Command |
+|---|---|
+| Update your database to the latest schema | `uv run alembic upgrade head` |
+| Create a migration from changed models | `uv run alembic revision --autogenerate -m "add phone to users"` |
+| Show the SQL without running it | `uv run alembic upgrade head --sql` |
+| Undo the last migration, on your own machine | `uv run alembic downgrade -1` |
+
+Run the first one after every pull that brings a new migration. Nothing runs it for you.
+
+To change the schema:
+
+1. Agree on the change with the owner of the database.
+2. Change the model, then create the migration.
+3. Read the generated file and correct it. Alembic does **not** notice changes to check constraints,
+   computed columns, defaults, sequences, triggers, functions or rights.
+4. Add the rights. `app_user` can read and add rows in a new table, but changing a column needs
+   `GRANT UPDATE (column) ON table TO app_user`. A new column on `users` or `driver_reports` also needs
+   `GRANT SELECT (column)`, or every load of that table fails.
+   If you limit inserts to some columns, include every nullable one. SQLAlchemy names them all.
+5. Write one SQL statement per `op.execute`. The driver refuses several at once.
+6. Run the tests. They compare the models with the migrated database and list any difference.
+
+Never edit a migration that is already in `main`. Add a new one. If the tests report two latest
+migrations, run `uv run alembic merge heads -m "merge migrations"`.
+
+In production, make a backup first, and never downgrade. That would delete data.
+
 ### When something goes wrong
 
+- **A migration stops with a lock timeout.** Another migration is running, or a session is using the
+  table. Nothing was changed, so wait and try again.
 - **The container is unhealthy or keeps restarting.** Read `docker compose logs db`. A password that
   is missing or shorter than 16 characters is named there.
 - **The first start failed halfway.** PostgreSQL runs its setup only on an empty volume, so fixing the
