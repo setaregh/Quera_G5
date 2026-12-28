@@ -1,9 +1,27 @@
 """Every fixed list of values stored in the database.
 
-Changing a list also needs a migration that replaces the matching check constraint.
+Changing a list also needs a migration that replaces the matching check constraint, except for
+``ItemType``, which the database does not check.
 """
 
 from enum import StrEnum
+
+
+class ItemType(StrEnum):
+    """Used by cases and driver reports, so that both can be filtered and compared.
+
+    The team may still change this list. It is not a check constraint, so no migration is needed.
+    """
+
+    EARBUDS = "earbuds"
+    PHONE = "phone"
+    BAG = "bag"
+    WALLET = "wallet"
+    KEYS = "keys"
+    GLASSES = "glasses"
+    CLOTHING = "clothing"
+    DOCUMENTS = "documents"
+    OTHER = "other"
 
 
 class UserRole(StrEnum):

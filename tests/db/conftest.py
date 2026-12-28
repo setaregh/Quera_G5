@@ -11,34 +11,19 @@ import asyncpg
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import URL, NullPool, text
+from sqlalchemy import URL, NullPool
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.core.admin_settings import load_admin_settings
 from app.core.config import PROJECT_ROOT, load_web_settings
 from app.db.base import Base
+from scripts.reset_dev_db import ResetRefusedError, remove_everything
 from tests.db.records import Records
 
 if TYPE_CHECKING:
     Connection = asyncpg.Connection[asyncpg.Record]
     Connect = Callable[[str], Awaitable[Connection]]
     EngineFor = Callable[[str], AsyncEngine]
-
-DROP_ALL_OBJECTS = """
-    DO $$
-    DECLARE item record;
-    BEGIN
-        FOR item IN SELECT oid::regclass AS name FROM pg_class
-                     WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'
-        LOOP EXECUTE 'DROP TABLE ' || item.name || ' CASCADE'; END LOOP;
-        FOR item IN SELECT oid::regclass AS name FROM pg_class
-                     WHERE relnamespace = 'public'::regnamespace AND relkind = 'S'
-        LOOP EXECUTE 'DROP SEQUENCE ' || item.name; END LOOP;
-        FOR item IN SELECT oid::regprocedure AS name FROM pg_proc
-                     WHERE pronamespace = 'public'::regnamespace
-        LOOP EXECUTE 'DROP FUNCTION ' || item.name || ' CASCADE'; END LOOP;
-    END $$
-"""
 
 START_HINT = "The test database is not reachable. Start it with: docker compose up -d --wait"
 
@@ -131,20 +116,11 @@ def alembic_config(database_url: Callable[[str], URL]) -> Config:
 @pytest.fixture(scope="session")
 def migrated_database(alembic_config: Config, database_url: Callable[[str], URL]) -> None:
     """Rebuild the test database once per run, from an empty schema."""
-    asyncio.run(remove_everything(database_url("app_migrator")))
-    command.upgrade(alembic_config, "head")
-
-
-async def remove_everything(url: URL) -> None:
-    """Drop all objects directly, so an unfinished migration cannot leave the tests stuck."""
-    engine = create_async_engine(url, poolclass=NullPool)
     try:
-        async with engine.begin() as connection:
-            await connection.execute(text(DROP_ALL_OBJECTS))
-    except OSError:
-        pytest.fail(START_HINT)
-    finally:
-        await engine.dispose()
+        asyncio.run(remove_everything(database_url("app_migrator")))
+    except ResetRefusedError as error:
+        pytest.fail(str(error))
+    command.upgrade(alembic_config, "head")
 
 
 @pytest.fixture

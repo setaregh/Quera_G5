@@ -8,6 +8,7 @@ from pathlib import Path
 
 from pydantic import Field, SecretStr, ValidationError
 from pydantic_settings import SettingsConfigDict
+from sqlalchemy import URL
 
 from app.core.config import (
     PROJECT_ROOT,
@@ -39,6 +40,17 @@ class AdminSettings(DatabaseLocation):
     db_readonly_password: SecretStr = Field(min_length=16)
     # Empty until the team approves the administrator commands.
     db_provisioner_password: SecretStr | None = Field(default=None, min_length=16)
+
+    def migrator_url(self, database: str | None = None) -> URL:
+        """Address for ``app_migrator``, the owner of every table."""
+        return URL.create(
+            "postgresql+asyncpg",
+            username="app_migrator",
+            password=self.db_migrator_password.get_secret_value(),
+            host=self.db_host,
+            port=self.db_port,
+            database=database or self.db_name,
+        )
 
 
 def load_admin_settings(
