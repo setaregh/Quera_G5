@@ -15,7 +15,7 @@ What protects the data, where it is, and what each feature still has to do.
 | Extra fields are set through the API | `RequestSchema` refuses unknown fields | `test_error_answers.py` |
 | Errors reveal internal details | Unexpected errors answer with a request ID only | `test_error_answers.py` |
 | Personal data ends up in the log | The text of database and validation errors is left out | `test_error_answers.py`, `test_web_database.py` |
-| Traffic to the database is read | Production refuses an unencrypted connection | `test_config.py` |
+| Traffic to the database is read | Production refuses an unencrypted connection, also for migrations and scripts | `test_config.py` |
 | The database is reachable from outside | `compose.yaml` publishes no port. Development opens one on this machine only. | Checked by hand |
 | A restored copy is less protected | It gets exactly the rights of the original | `test_backup.py` |
 

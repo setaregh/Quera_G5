@@ -16,6 +16,9 @@ example.
 
 Then add your router to `FEATURE_ROUTERS` in `backend/app/main.py`. Its addresses start with `/api`.
 
+A route asks for what it needs in its parameters. Everything on offer is in `app.dependencies`:
+`SessionDep`, `DatabaseDep`, `BackgroundDep` and `SettingsDep`.
+
 ## A complete example
 
 This adds an internal note to a case. Repeating the request returns the first note.
@@ -87,6 +90,29 @@ async def add_note(
 - **Never wait for anything slow inside one,** such as the AI provider. PostgreSQL ends a transaction
   that is idle for 10 seconds.
 
+## History and chat messages
+
+Save every step of a case with `record_event` from `app.db.history`. It adds the line of history and the
+message to the passenger together, so neither can exist without the other. Lock the case first.
+
+```python
+event = CaseEvent(
+    event_type=EventType.RESERVED,
+    actor_id=operator_id,
+    client_action_id=click_id,  # one per click, and the same again if the browser repeats it
+    reservation_id=reservation.id,
+    reason=reason,
+)
+await record_event(session, case, event, tell_passenger="An item was reserved for you.")
+```
+
+Reserving, cancelling, delivering and closing must be told. If one click causes several events, one
+message is enough, so pass `tell_passenger=None` for the others. Never repeat the reason there, because
+only staff may see it. One click can cause each type of event only once, for example one cancellation.
+
+Any other message takes its position from the locked case:
+`Message(case_id=case.id, seq=case.next_message_seq(), ...)`.
+
 ## Locks
 
 Lock a row before you check and change it. Otherwise another request can change it in between.
@@ -140,12 +166,19 @@ These become an answer by themselves:
 | Another reply to the question exists | 409 | `reply_in_progress` |
 | The row changed since it was loaded | 409 | `outdated_version` |
 | A field is missing, wrong or unknown | 422 | `invalid_request`, with a list of `fields` |
+| A saved message or an ended AI run cannot change | 409 | `message_is_final`, `run_ownership_lost` |
+| The name or plate exists already | 409 | `username_taken`, `vehicle_exists` |
+| The address or method does not exist | 404, 405 | `not_found`, `method_not_allowed` |
 | The database is busy | 503 | `busy` |
 | The database cannot be reached | 503 | `database_unavailable` |
-| Anything else | 500 | `internal_error` |
+| The server is about to stop | 503 | `shutting_down` |
+| A bug on our side | 500 | `internal_error` |
 
-The full list of database rules and their codes is in `backend/app/db/rules.py`. A new rule must be
-added there, and a test checks it.
+A timeout of your own, such as for another service, is not among them. Raise `UnavailableError` for it.
+
+The database rules that two requests at the same moment can break, and their codes, are in
+`backend/app/db/rules.py`. A test asks you to decide about each new one. A check constraint looks only at
+its own row, so only a bug can break it.
 
 ### What the browser receives
 
@@ -172,8 +205,8 @@ Ask for `BackgroundDep` and start a task. Do not use `asyncio.create_task` or Fa
 background.start(write_reply(database, owner, reply_id), f"reply {reply_id}")
 ```
 
-The name appears in the log, together with the ID of the request that started the work. An error is
-logged too.
+Start it after your transaction has ended, because the task cannot see unsaved rows. The name appears in
+the log, together with the ID of the request that started the work. An error is logged too.
 
 When the server stops, each task receives `asyncio.CancelledError`. Catch it to save the last state,
 then raise it again. All tasks together have 5 seconds for this.
@@ -186,17 +219,20 @@ Only one worker may write the result of an AI call. It holds a lease of 15 secon
 
 | Step | Use |
 |---|---|
-| Create the run | `ModelRun(message_id=..., worker_id=background.worker_id, lease_expires_at=new_lease())` |
-| Remember who owns it, after saving | `owner = RunOwner.of(run)` |
-| Save the next piece of text | `async with session, owned_run(session, owner):` |
+| Create the run, together with its reply | `owner = await start_run(session, message_id=reply.id)` |
+| Save the next piece of text | `async with session, owned_run(session, owner):` and in it `(await session.get_one(Message, reply_id)).content += piece` |
 | Renew the lease while the AI is silent | The same, with nothing inside, every 5 seconds |
-| Write the last piece | `owned_run(session, owner, case_id=case_id)`, then `end_run(run, status, reason)` |
+| Write the last piece | `async with session, owned_run(session, owner) as run:` and in it `await end_run(session, run, reason)` |
 
+- **Load the reply inside the block every time.** A change to a copy from an earlier session is not saved.
 - **`OwnershipLostError` means stop.** Cancel the AI call and write nothing more. The reply was ended
   by someone else, or the lease ran out.
 - **Never call the AI provider inside `owned_run`.** It is a transaction and holds a lock.
+- **`end_run` also ends the reply or summary.** The reason decides how: complete, failed or interrupted.
+  Do not set their status yourself.
 - **To stop a run from outside,** such as when an operator takes over, call `lock_case`, then
-  `lock_model_run`, then `end_run` with the status `cancelled`. No owner is needed.
+  `lock_model_run`, then `end_run` with the reason. No owner is needed. If the run has just ended by
+  itself, nothing happens.
 - **Runs without a worker end by themselves.** Every web process looks for expired leases when it
   starts and every 10 seconds. It marks the reply as interrupted, or the summary as failed.
 
@@ -209,7 +245,7 @@ Only one worker may write the result of an AI call. It holds a lease of 15 secon
 - Notes, reasons, summaries and private marks are for operators only. PostgreSQL cannot tell who is
   asking, so every route that returns case data needs a test with the wrong passenger.
 - Log IDs, never names, message text or tokens: `logger.info("Case %s accepted", case.id)`. Our log
-  leaves out the text of database and validation errors, because it quotes the data.
+  keeps the text of our own errors only, because any other error may quote the data.
 
 ## Before you open a pull request
 

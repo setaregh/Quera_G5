@@ -7,13 +7,15 @@ Follow the [README](../README.md) first to install the project and start the bac
 | Path | Contents |
 |---|---|
 | `backend/app/main.py` | Builds the web application |
-| `backend/app/core/` | Settings, errors, logging, background work and password hashing |
+| `backend/app/dependencies.py` | What a route can ask for: session, database, background work, settings |
+| `backend/app/error_handlers.py` | Turns every error into an answer |
+| `backend/app/core/` | Settings, errors, logging, background work and password hashing. Knows nothing about the database. |
 | `backend/app/modules/` | One folder per feature. See [Building a feature](team-integration.md). |
 | `compose.yaml` | The PostgreSQL container, safe for production |
 | `compose.override.yaml` | Opens a local port, in development only |
 | `docker/postgres/` | Creates the database roles and databases on first start |
 | `backend/app/models/` | The database models |
-| `backend/app/db/` | Connections, sessions, locks, AI run leases, rule answers and the lists of allowed values |
+| `backend/app/db/` | Connections, locks, history, AI run leases, rule answers, schema version and the lists of allowed values |
 | `migrations/` | Every change to the database schema, in order, and the test data in `seed.py` |
 | `scripts/` | Commands for reset, backup, restore and checking the data |
 | `tests/` | Automated tests. Those in `tests/db/` need the database container. |
@@ -46,13 +48,13 @@ through the web application cannot reach those passwords.
 
 | Name | Required | Default | Rule |
 |---|---|---|---|
-| `APP_ENV` | No | `development` | `development`, `test` or `production` |
+| `APP_ENV` | Yes | | `development`, `test` or `production` |
 | `DB_HOST` | No | `127.0.0.1` | |
 | `DB_PORT` | No | `5432` | 1 to 65535 |
 | `DB_NAME` | No | `lost_items` | |
 | `DB_PASSWORD` | Yes | | At least 16 characters |
 | `JWT_SECRET` | Yes | | At least 32 characters |
-| `DB_SSL` | No | `disable` | `disable`, `require` or `verify-full`. Production refuses `disable`. |
+| `DB_SSL` | No | `disable` | `disable`, `require` or `verify-full`. Production refuses `disable`. Migrations and scripts use it too. |
 | `MAX_WEB_WORKERS` | No | `2` | See below |
 | `WEB_CONCURRENCY` | No | `1` | How many workers to start. Set it in the environment, not in `.env`. |
 
@@ -76,7 +78,7 @@ Start workers with `WEB_CONCURRENCY`, not with `--workers`, because the backend 
 
 An unknown name in `.env` is an error, so a typing mistake cannot go unnoticed.
 
-Read settings from `request.app.state.settings`. Do not read `os.environ` in feature code.
+Ask for `SettingsDep` in a route. Do not read `os.environ` in feature code.
 
 ### Admin settings
 
@@ -145,16 +147,19 @@ Run the first one after every pull that brings a new migration. Nothing runs it 
 To change the schema:
 
 1. Agree on the change with the owner of the database.
-2. Change the model, then create the migration.
+2. Change the model, then create the migration. Use `references` for a link to another table and
+   `related` for a relationship, both from `app.db.base`. They contain our rules for every link.
 3. Read the generated file and correct it. Alembic does **not** notice changes to check constraints,
    computed columns, defaults, sequences, triggers, functions or rights.
 4. Add the rights. `app_user` can read and add rows in a new table, but changing a column needs
-   `GRANT UPDATE (column) ON table TO app_user`. A new column on `users` or `driver_reports` also needs
+   `GRANT UPDATE (column) ON table TO app_user`. Include `updated_at`, and `version` if the model has it,
+   because SQLAlchemy writes them on every change. A new column on `users` or `driver_reports` also needs
    `GRANT SELECT (column)`, or every load of that table fails.
    If you limit inserts to some columns, include every nullable one. SQLAlchemy names them all.
 5. Write one SQL statement per `op.execute`. The driver refuses several at once.
-6. Update the tests. A new rule needs a test that breaks it, and a new table or column needs its rights
-   listed in `tests/db/test_rights.py`. Both are checked for you.
+6. Update the tests. A new rule needs a test that breaks it and names it, in a file called
+   `tests/db/test_*_rules.py`. A new table or column needs its rights listed in
+   `tests/db/test_rights.py`. Both are checked for you.
 7. Run the tests. They also compare the models with the migrated database and list any difference.
 
 Never edit a migration that is already in `main`. Add a new one. If the tests report two latest
@@ -177,17 +182,13 @@ In production, [make a backup](operations.md#back-up) first, and never downgrade
 
 ### In production
 
-Use `compose.yaml` alone, so that no port is published:
-
-```bash
-docker compose -f compose.yaml up -d --wait
-```
+See [Operations](operations.md#start).
 
 ### Personal data in logs
 
 The database log leaves out row contents when a write breaks a rule. The Python error for the same
-event still quotes them. Our own log removes that text, so log errors with `logger.exception(...)` and
-never with `str(error)`.
+event still quotes them. Our own log keeps only the text of our own errors, so log errors with
+`logger.exception(...)` and never with `str(error)`.
 
 ## Tests
 
@@ -228,8 +229,7 @@ two requests at the same time, use `race`. It fails unless the two really overla
 
 ## Passwords
 
-Use `hash_password` and `verify_password` from `app.core.passwords`. They are slow on purpose, so call
-them with `await asyncio.to_thread(verify_password, password, password_hash)` in async code. Read the
+Use `await hash_password(...)` and `await verify_password(...)` from `app.core.passwords`. Read the
 stored hash only with the `get_login_credentials` database function.
 
 ## Packages

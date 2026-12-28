@@ -4,20 +4,27 @@ How to run the backend outside a developer's machine, and what to do when someth
 
 ## Start
 
+**There is no complete production setup yet.** The PostgreSQL container in `compose.yaml` publishes no
+port, so a backend outside of it cannot connect. It also has no TLS certificate, and in production the
+backend refuses an unencrypted connection. Before the first real deployment, the team has to choose:
+
+- **A managed PostgreSQL service.** Create the roles there with the SQL files in `docker/postgres/`. The
+  commands for backup and restore refuse to run, so use the tools of the service.
+- **The container.** It then needs a certificate, and the backend needs a container of its own in the
+  same network.
+
+With a database that the backend can reach:
+
 1. Fill in `.env` and `.env.admin`, with `APP_ENV=production` and `DB_SSL=verify-full`, or `require`
    if the certificate cannot be checked.
-2. Start PostgreSQL without a published port: `docker compose -f compose.yaml up -d --wait`.
-3. Back up the database if it holds data, then update its schema: `uv run alembic upgrade head`.
-4. Start the backend:
+2. Back up the database if it holds data, then update its schema: `uv run alembic upgrade head`.
+3. Start the backend:
 
    ```bash
    uv run uvicorn --factory app.main:create_app --timeout-graceful-shutdown 10
    ```
 
 `GET /api/health` answers 200 when the backend can use the database, and 503 when it cannot.
-
-The PostgreSQL container has no TLS certificate, and a backend in production refuses an unencrypted
-connection. Before the first real deployment, add a certificate or use a managed PostgreSQL service.
 
 To run more than one worker, see
 [Workers and connections](development-guide.md#workers-and-connections).
@@ -90,12 +97,16 @@ most mistakes. This looks for the ones it cannot prevent:
 
 | Finding | Likely cause |
 |---|---|
-| Event that the passenger was never told about | A service saved an event without its chat message |
+| Event that the passenger was never told about | A service saved an event without `record_event` |
 | Closed case that still holds an item | A service closed a case without ending its reservation |
 | Case closed as delivered, although nothing was delivered | A service skipped the reservation |
 | AI run without a worker that nothing has ended | No backend process is running |
+| Reply or summary that waits for an AI run that has ended | Somebody ended the run without `end_run` |
 | Complete reply whose AI run did not succeed | A worker wrote without `owned_run` |
 | Case assigned to someone who is not an operator | A missing role check, or a changed role |
 | Trip of someone who is not a passenger | Wrong imported data |
 
-Find the bug first. Then correct the data with a migration, so that the change is reviewed and recorded.
+After a restore, an AI run without a worker is normal if a reply was being written during the backup. The
+backend ends it when it starts.
+
+For anything else, find the bug first. Then correct the data with a migration, so that the change is reviewed and recorded.
