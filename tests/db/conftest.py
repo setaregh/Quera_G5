@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from app.core.admin_settings import load_admin_settings
 from app.core.config import PROJECT_ROOT, load_web_settings
 from app.db.base import Base
+from tests.db.records import Records
 
 if TYPE_CHECKING:
     Connection = asyncpg.Connection[asyncpg.Record]
@@ -153,3 +154,8 @@ async def tables(migrated_database: None, connect: Connect) -> AsyncIterator[Non
     names = ", ".join(table.name for table in Base.metadata.sorted_tables)
     owner = await connect("app_migrator")
     await owner.execute(f"TRUNCATE {names}")
+
+
+@pytest.fixture
+async def records(tables: None, connect: Connect) -> Records:
+    return Records(web=await connect("app_user"), owner=await connect("app_migrator"))

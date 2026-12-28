@@ -57,6 +57,7 @@ one item and the other item is marked as merged. `original_item_id` keeps where 
 ## Rules the database enforces
 
 A write that breaks a rule fails, whichever code sends it. The error carries the name of the rule.
+Each rule has a test in `tests/db/`.
 
 | Rule | Name |
 |---|---|
