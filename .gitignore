@@ -1,0 +1,27 @@
+# Secrets: only the example files belong in git
+.env
+.env.*
+!.env.example
+!.env.admin.example
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+dist/
+
+# Frontend
+node_modules/
+
+# Database backups contain personal data
+*.dump
+backups/
+
+# Editors and operating systems
+.DS_Store
+.idea/
+.vscode/
