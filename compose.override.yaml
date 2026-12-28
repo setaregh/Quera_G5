@@ -1,0 +1,6 @@
+# Development only. Compose loads this file automatically next to compose.yaml.
+services:
+  db:
+    ports:
+      # Reachable from this machine only, never from the network
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
