@@ -43,10 +43,17 @@ class AdminSettings(DatabaseLocation):
 
     def migrator_url(self, database: str | None = None) -> URL:
         """Address for ``app_migrator``, the owner of every table."""
+        return self._url("app_migrator", self.db_migrator_password, database)
+
+    def readonly_url(self, database: str | None = None) -> URL:
+        """Address for ``app_readonly``, which cannot change anything."""
+        return self._url("app_readonly", self.db_readonly_password, database)
+
+    def _url(self, role: str, password: SecretStr, database: str | None) -> URL:
         return URL.create(
             "postgresql+asyncpg",
-            username="app_migrator",
-            password=self.db_migrator_password.get_secret_value(),
+            username=role,
+            password=password.get_secret_value(),
             host=self.db_host,
             port=self.db_port,
             database=database or self.db_name,
