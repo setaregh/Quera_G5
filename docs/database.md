@@ -110,7 +110,8 @@ from app.models import Case, Message
   error. Ask for them in the query: `select(Case).options(selectinload(Case.messages))`.
 - **Never set `id`, `created_at` or a tracking code.** PostgreSQL creates them, and they are on the
   object after `await session.flush()`.
-- **Use the lists in `app.db.enums`** for statuses and types, not plain strings.
+- **Use the lists in `app.db.enums`** for statuses and types, not plain strings. `ItemType` is the only
+  one that the database does not check, so validate it in the API schema.
 - **Do not touch `version`.** SQLAlchemy raises it on every change to a case, item or summary. A save
   based on an outdated copy raises `StaleDataError`.
 - **Do not read protected columns.** Reading `password_hash` or `private_mark` raises an error.

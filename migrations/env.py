@@ -5,7 +5,7 @@ from logging.config import fileConfig
 from typing import Any, Literal
 
 from alembic import context
-from sqlalchemy import URL, Connection, NullPool, text
+from sqlalchemy import Connection, NullPool, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 import app.models  # noqa: F401  Registers every table on Base.metadata
@@ -17,19 +17,6 @@ target_metadata = Base.metadata
 
 # Any fixed number. Two migration runs that use the same number cannot overlap.
 MIGRATION_LOCK_ID = 7_305_118
-
-
-def database_url() -> URL:
-    settings = load_admin_settings()
-    return URL.create(
-        "postgresql+asyncpg",
-        username="app_migrator",
-        password=settings.db_migrator_password.get_secret_value(),
-        host=settings.db_host,
-        port=settings.db_port,
-        # The automated tests choose the test database here.
-        database=config.attributes.get("database_name", settings.db_name),
-    )
 
 
 def render_item(type_: str, obj: Any, autogen_context: Any) -> str | Literal[False]:  # noqa: ANN401
@@ -67,7 +54,9 @@ def run_with(connection: Connection) -> None:
 
 
 async def run_online() -> None:
-    engine = create_async_engine(database_url(), poolclass=NullPool, hide_parameters=True)
+    # The automated tests choose the test database here.
+    url = load_admin_settings().migrator_url(config.attributes.get("database_name"))
+    engine = create_async_engine(url, poolclass=NullPool, hide_parameters=True)
     try:
         async with engine.connect() as connection:
             await connection.run_sync(run_with)

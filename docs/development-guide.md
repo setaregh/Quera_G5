@@ -13,7 +13,8 @@ Follow the [README](../README.md) first to install the project and start the bac
 | `docker/postgres/` | Creates the database roles and databases on first start |
 | `backend/app/models/` | The database models |
 | `backend/app/db/` | What the models share, and the lists of allowed values |
-| `migrations/` | Every change to the database schema, in order |
+| `migrations/` | Every change to the database schema, in order, and the test data in `seed.py` |
+| `scripts/` | Commands for developers |
 | `tests/` | Automated tests. Those in `tests/db/` need the database container. |
 | `pyproject.toml` | Packages, and the rules for lint, types and tests |
 | `uv.lock` | Exact package versions. Always commit it. |
@@ -75,6 +76,8 @@ PostgreSQL 18 runs in Docker. The backend runs on your machine.
 |---|---|
 | Start, and wait until ready | `docker compose up -d --wait` |
 | Stop, and keep the data | `docker compose stop` |
+| Load the test data | `uv run python -m migrations.seed` |
+| Delete everything and start again | `uv run python -m scripts.reset_dev_db` |
 | View the log | `docker compose logs -f db` |
 | Open a console | `docker compose exec db psql -U postgres -d lost_items` |
 
@@ -101,6 +104,14 @@ A new table automatically lets `app_user` read and add rows, and nothing else. T
 objects that `app_migrator` creates, so always run migrations as that role.
 
 See [Database](database.md) for the tables and rules.
+
+### Test data
+
+Loading is safe to repeat. If the accounts already exist, it changes nothing. To add something to the
+test data, change `migrations/seed.py` and its tests in `tests/db/test_test_data.py`, then reset your
+database.
+
+The codes C-1 to C-100 and F-1 to F-100 are kept for test data. The application starts at 101.
 
 ### Migrations
 
@@ -135,6 +146,7 @@ In production, make a backup first, and never downgrade. That would delete data.
 
 ### When something goes wrong
 
+- **"Can't locate revision".** Your database has a migration from another branch. Reset it.
 - **A migration stops with a lock timeout.** Another migration is running, or a session is using the
   table. Nothing was changed, so wait and try again.
 - **The container is unhealthy or keeps restarting.** Read `docker compose logs db`. A password that
@@ -191,6 +203,12 @@ async def test_reserved_item_cannot_be_reserved_again(records: Records) -> None:
 
 `refused_by` checks which rule refused the write, so a test cannot pass for the wrong reason. To test
 two requests at the same time, use `race`. It fails unless the two really overlapped.
+
+## Passwords
+
+Use `hash_password` and `verify_password` from `app.core.passwords`. They are slow on purpose, so call
+them with `await asyncio.to_thread(verify_password, password, password_hash)` in async code. Read the
+stored hash only with the `get_login_credentials` database function.
 
 ## Packages
 
