@@ -1,0 +1,125 @@
+# Test results
+
+What was tested, how to repeat it, and what it really printed. A test that did not run is listed as not
+tested.
+
+| | |
+|---|---|
+| Commit | `332d3ab` |
+| Date | 2026-12-28 |
+| Versions | Python 3.13.16, PostgreSQL 18.7 (Docker), FastAPI 0.169.1, SQLAlchemy 2.0.59, asyncpg 0.32.0 |
+| Machine | macOS on Apple silicon, from a new clone with an empty database, following only the README |
+
+**Summary:** the backend foundation passes all 389 tests. No feature exists yet, so none of the six main
+scenarios from the brief has been tested through the API.
+
+## Run the tests
+
+```bash
+docker compose up -d --wait
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+uv run pytest
+```
+
+Expected: no finding from the first three checks, and no failed test. Actual output:
+
+```text
+All checks passed!
+86 files already formatted
+Success: no issues found in 68 source files
+389 passed in 35.03s
+```
+
+## The six main scenarios
+
+The brief asks for these through the API (p. 13). The foundation covers only the part that the database
+must guarantee. The owner of each module adds the API test and its output here.
+
+| Scenario | Already tested in the database | Through the API |
+|---|---|---|
+| 1. Access | Rights of every database role. PostgreSQL does not know which passenger is asking. | Not tested |
+| 2. Repeated message | The same ID is saved once, also when sent twice at the same moment | Not tested |
+| 3. Two operators | One of two operators who accept at the same moment is refused | Not tested |
+| 4. Slow model | A late answer cannot replace an interrupted reply | Not tested |
+| 5. Reservations at the same time | One of two transactions is refused | Not tested |
+| 6. Repeated cancellation | The second reservation stays active | Not tested |
+| Merging reports (p. 10) | All three codes, the old page, and two reserved items | Not tested |
+| Error during a delivery (p. 12) | An error undoes a whole transaction, shown with another change | Not tested |
+| Lost answer after a delivery (p. 12) | A repeated click adds one event | Not tested |
+| Late answer in the panel (p. 11) | Nothing | Not tested |
+| Four chats at once | Four overloaded workers stay within 40 connections, without a model | Not tested |
+
+## What the foundation tests cover
+
+| Subject | Tests | Files in `tests/` |
+|---|---|---|
+| Rules for items, cases, messages and AI runs | 123 | `db/test_*_rules.py` |
+| Roles and rights, compared with a written list | 54 | `db/test_roles.py`, `db/test_rights.py` |
+| Migration up, down and up, and the models | 53 | `db/test_migrations.py`, `db/test_models.py` |
+| Test data and reset | 25 | `db/test_test_data.py`, `test_reset_guards.py` |
+| Requests, errors, log, sessions, pools, locks | 47 | `test_error_answers.py`, `db/test_web_database.py`, `db/test_locks.py` |
+| Settings, startup checks, passwords | 41 | `test_config.py`, `test_process_isolation.py`, `test_passwords.py`, `db/test_startup.py` |
+| Ownership of AI runs, background work, shutdown | 20 | `db/test_leases.py`, `test_background.py`, `db/test_shutdown.py` |
+| Backup, restore, integrity check | 26 | `db/test_backup.py`, `db/test_integrity.py` |
+
+Output of the most important ones, from `uv run pytest -v`:
+
+```text
+tests/db/test_item_rules.py::test_two_reservations_at_once_leave_one PASSED
+tests/db/test_item_rules.py::test_repeated_cancel_does_not_touch_the_next_reservation PASSED
+tests/db/test_item_rules.py::test_merged_codes_lead_to_one_item PASSED
+tests/db/test_item_rules.py::test_stale_page_cannot_reserve_a_merged_item PASSED
+tests/db/test_item_rules.py::test_two_reserved_items_can_be_merged_after_one_is_cancelled PASSED
+tests/db/test_item_rules.py::test_opposite_merges_never_form_a_cycle PASSED
+tests/db/test_case_rules.py::test_two_operators_accepting_at_once_leave_one PASSED
+tests/db/test_message_rules.py::test_repeated_message_is_saved_once PASSED
+tests/db/test_message_rules.py::test_same_message_sent_twice_at_once_is_saved_once PASSED
+tests/db/test_message_rules.py::test_late_answer_cannot_replace_an_interrupted_one PASSED
+tests/db/test_web_database.py::test_error_undoes_the_whole_transaction PASSED
+tests/db/test_leases.py::test_worker_that_wakes_up_after_a_retry_writes_nothing PASSED
+tests/db/test_leases.py::test_worker_and_sweep_never_both_win PASSED
+tests/db/test_shutdown.py::test_stopped_server_closes_its_replies PASSED
+tests/db/test_shutdown.py::test_next_server_ends_the_replies_of_a_killed_one PASSED
+tests/db/test_web_database.py::test_four_overloaded_workers_stay_within_forty_connections PASSED
+tests/db/test_backup.py::test_restored_copy_is_the_same_and_the_backend_runs_on_it PASSED
+```
+
+The tests were also tested. We broke 45 lines of code on purpose, one at a time, in the sessions, locks,
+leases, shutdown, backup and integrity check. A test failed for all except one, where a second protection
+gives the same result. Each of the 61 database rules was removed once as well, and a test failed each
+time.
+
+The full suite also passed five times in a row with the processor overloaded, which took up to two minutes
+instead of 35 seconds.
+
+## Checked by hand
+
+These ran on the same code, one commit version earlier. Only one automated test has changed since.
+
+| Check | Result |
+|---|---|
+| Kill a backend in the middle of a reply, with the real time limits, while a second one runs | The reply was marked as interrupted after 20.0 seconds, in three of three runs. The limit is 25. |
+| Stop PostgreSQL while the backend runs, then start it | 503 while it was off, 200 again without a restart of the backend |
+| Back up, restore into a new database, set `DB_NAME`, restart container and backend | Container healthy, `/api/health` answered 200, no problems found |
+| Break the first start of the container halfway | Reported as unhealthy, instead of running without its rights |
+| Load the test data twice | The second time: "The test data is already there. Nothing was changed." |
+| Run the tests on Linux, in a container on the same machine | Passed, see below |
+
+On Linux, 376 tests ran, without the 13 backup tests, which need Docker. In the first run, 375 passed. The
+test with a wrong password failed, because the container shared the address of the database, from which
+PostgreSQL asks for no password. The second run used a normal network. There the reset test failed,
+because it refuses a database on another host, and the tests after it failed with it. Without that test,
+the other 375 passed three times in a row.
+
+## Not tested
+
+- **A second computer.** So far, everything ran on one.
+- **Every feature, the frontend and the AI provider.** They do not exist yet. In the tests for AI runs, a
+  small stand-in takes the place of the real worker.
+- **A real rolling restart** with old and new processes together. The number of connections was tested
+  with simulated workers.
+- **Production.** Encryption to the database, backups on a schedule and backups on another machine are
+  not set up.
+- **Windows.** The two shutdown tests cannot run there.
