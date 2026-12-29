@@ -8,6 +8,7 @@ the tables, those rules and how to work with the models. To run the database, se
 
 ```mermaid
 erDiagram
+    users ||--o{ login_sessions : "signs in with"
     users ||--o{ trips : "rides as passenger"
     vehicles ||--o{ trips : "used for"
     trips ||--o{ cases : "has"
@@ -31,6 +32,7 @@ Most tables also point at `users`, to record who did something. Those links are 
 | Table | One row is |
 |---|---|
 | `users` | A passenger or a support operator |
+| `login_sessions` | One revocable login, with an expiry and optional revocation time |
 | `vehicles` | A car |
 | `trips` | One ride by a passenger in a car |
 | `cases` | One lost-item request and its chat |
@@ -87,6 +89,10 @@ services must check roles and ownership themselves.
 `found_items.target_is_merged`, `driver_reports.item_is_merged` and
 `reservations.live_item_is_merged` are computed by PostgreSQL. They let a foreign key require an item
 that is not merged. Never set or read them.
+
+Login sessions expire after their creation time. The web role can insert sessions and update
+only their `revoked_at` field. Authentication checks the session and active account on each request.
+See [Authentication](authentication.md).
 
 ## What the web role may do
 

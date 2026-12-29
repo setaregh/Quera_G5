@@ -3,6 +3,7 @@
 from app.models.assistant import ModelRun, Summary
 from app.models.cases import Case, CaseEvent, InternalNote
 from app.models.items import DriverReport, FoundItem
+from app.models.login_sessions import LoginSession
 from app.models.messages import Message
 from app.models.reservations import Reservation
 from app.models.trips import Trip, Vehicle
@@ -14,6 +15,7 @@ __all__ = [
     "DriverReport",
     "FoundItem",
     "InternalNote",
+    "LoginSession",
     "Message",
     "ModelRun",
     "Reservation",
