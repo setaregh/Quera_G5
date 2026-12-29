@@ -4,7 +4,7 @@
 """
 
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Request
@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.background import BackgroundWork
 from app.core.config import WebSettings
 from app.db.engine import Database
+from app.modules.auth.limits import LoginLimiter
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,7 @@ class Resources:
     settings: WebSettings
     database: Database
     background: BackgroundWork
+    login_limiter: LoginLimiter = field(default_factory=LoginLimiter)
 
 
 def provide(app: FastAPI, resources: Resources) -> None:

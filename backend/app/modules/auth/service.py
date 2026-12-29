@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import UnauthorizedError
 from app.core.passwords import verify_password
 from app.models import LoginSession, User
+from app.modules.auth.limits import LoginLimiter
 from app.modules.auth.schemas import LoginRequest, TokenResponse, UserResponse
 from app.modules.auth.tokens import ACCESS_LIFETIME, invalid_session, issue_token, verify_token
 
@@ -45,7 +46,10 @@ async def login(
     session: AsyncSession,
     request: LoginRequest,
     secret: SecretStr,
+    limiter: LoginLimiter,
+    client: str,
 ) -> TokenResponse:
+    limiter.check(client)
     credentials = await _credentials(session, request.username)
     valid = await verify_password(
         request.password.get_secret_value(),

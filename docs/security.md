@@ -30,11 +30,13 @@ PostgreSQL does not know which person is asking. These depend on the services, a
       marks are for operators only.
 - [ ] **AI prompts contain chat messages only,** never notes or private marks. What a passenger writes is
       data for the AI, not an instruction.
-- [ ] **Tokens expire, and a deactivated user is refused at once.** Check `is_active` on every request.
-- [ ] **Login attempts are limited.** The answer is the same for an unknown name and a wrong password.
+- [x] **Tokens expire, and a deactivated user is refused at once.** Check `is_active` on every request.
+- [x] **Login attempts are limited.** The answer is the same for an unknown name and a wrong password.
 - [ ] **Allowed browser origins are listed,** never `*`.
 
-The last three belong to the login module.
+The login module implements token checks and per-process throttling. See
+[Authentication](authentication.md) for deployment limits. An origin allowlist is still needed
+if a separate browser origin is introduced.
 
 ## Personal data
 
