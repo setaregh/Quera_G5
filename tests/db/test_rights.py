@@ -39,6 +39,11 @@ def all_except(names: str) -> frozenset[str]:
 EXPECTED: dict[str, dict[str, Rights]] = {
     "app_user": {
         "users": {"SELECT": all_except("password_hash")},
+        "login_sessions": {
+            "SELECT": ALL,
+            "INSERT": columns("user_id expires_at revoked_at"),
+            "UPDATE": columns("revoked_at"),
+        },
         "vehicles": {"SELECT": ALL, "INSERT": ALL},
         "trips": {"SELECT": ALL},
         "cases": {

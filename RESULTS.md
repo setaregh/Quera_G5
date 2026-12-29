@@ -124,3 +124,21 @@ the other 375 passed three times in a row.
 - **Production.** Encryption to the database, backups on a schedule and backups on another machine are
   not set up.
 - **Windows.** The two shutdown tests cannot run there.
+
+## JWT authentication verification
+
+On Windows with Python 3.13.18 and an isolated PostgreSQL 18.7 container, the regression run
+passed 400 tests in 306.58 seconds. The backup and shutdown test files were excluded because
+the backup tests require the project Compose container and the shutdown tests do not support
+Windows. Temporary test settings were removed after the run.
+
+```powershell
+.\.venv\windows\Scripts\ruff.exe check .
+.\.venv\windows\Scripts\ruff.exe format --check .
+.\.venv\windows\Scripts\mypy.exe --cache-dir .venv/mypy-cache
+.\.venv\windows\Scripts\python.exe -m pytest -p no:cacheprovider --basetemp $tempDir --ignore=tests/db/test_backup.py --ignore=tests/db/test_shutdown.py -q
+```
+
+The lint, formatting and type checks passed. The focused authentication, token, migration and
+database-rights run also passed 46 tests. The full suite remains to be run in the documented
+Compose environment on a supported operating system.
