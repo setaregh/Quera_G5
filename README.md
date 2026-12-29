@@ -4,8 +4,8 @@ A web application for tracking items left behind after a ride. Passengers report
 chat, an assistant asks follow-up questions, and support operators match the report with what
 drivers have found.
 
-**Status:** the backend foundation is ready and tested, from the database to backup and shutdown. The
-features and the frontend are not built yet.
+**Status:** the backend foundation and JWT authentication are implemented. The remaining feature
+workflows and frontend are not built yet.
 
 ## Requirements
 
@@ -78,7 +78,7 @@ The test data creates four accounts. They all use the password `lost-items-demo`
 C-16 to C-19 are four chats with the assistant. The driver reports F-71 and F-82 describe the same
 object but are not merged yet, and F-93 is a different one from another car.
 
-Logging in is not built yet.
+Use the login endpoint described in [Authentication](docs/authentication.md) to sign in.
 
 ## Start again with fresh data
 
@@ -108,6 +108,7 @@ run `uv run pytest -m "not db"` for the rest.
 
 - [Building a feature](docs/team-integration.md): **start here** to write a feature.
 - [Test results](RESULTS.md): what was tested, the real output, and what is not tested yet.
+- [Authentication](docs/authentication.md): login, logout and protected requests.
 - [Architecture](docs/architecture.md): the parts, and the path of a change.
 - [Decisions](docs/decisions/README.md): why it is built this way.
 - [Database](docs/database.md): tables, rules and how to use the models.
