@@ -16,8 +16,9 @@ from app.dependencies import Resources, provide
 from app.error_handlers import add_error_handlers
 from app.modules.auth.router import router as auth_router
 from app.modules.health.router import router as health_router
+from app.modules.trips.router import router as trips_router
 
-FEATURE_ROUTERS = (health_router, auth_router)
+FEATURE_ROUTERS = (health_router, auth_router, trips_router)
 
 
 def create_app(settings: WebSettings | None = None) -> FastAPI:

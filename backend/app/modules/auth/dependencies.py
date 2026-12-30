@@ -42,3 +42,12 @@ def current_operator(user: CurrentUser) -> UserResponse:
 
 
 CurrentOperator = Annotated[UserResponse, Depends(current_operator)]
+
+
+def current_passenger(user: CurrentUser) -> UserResponse:
+    if user.role is not UserRole.PASSENGER:
+        raise ForbiddenError("passenger_required", "A passenger account is required.")
+    return user
+
+
+CurrentPassenger = Annotated[UserResponse, Depends(current_passenger)]
