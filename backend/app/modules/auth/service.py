@@ -71,10 +71,15 @@ async def login(
 
     expires_at = datetime.now(UTC).replace(microsecond=0) + ACCESS_LIFETIME
     async with session.begin():
+        role = await session.scalar(
+            select(User.role).where(User.id == current.user_id, User.is_active.is_(True))
+        )
+        if role is None:
+            raise UnauthorizedError("invalid_credentials", "Invalid username or password.")
         login_session = LoginSession(user_id=current.user_id, expires_at=expires_at)
         session.add(login_session)
         await session.flush()
-        token = issue_token(current.user_id, login_session.id, expires_at, secret)
+        token = issue_token(current.user_id, login_session.id, role, expires_at, secret)
 
     return TokenResponse(access_token=token, expires_in=int(ACCESS_LIFETIME.total_seconds()))
 
@@ -87,6 +92,7 @@ async def authenticate(session: AsyncSession, token: str, secret: SecretStr) -> 
             .join(LoginSession, LoginSession.user_id == User.id)
             .where(
                 User.id == claims.user_id,
+                User.role == claims.role,
                 User.is_active.is_(True),
                 LoginSession.id == claims.session_id,
                 LoginSession.revoked_at.is_(None),
