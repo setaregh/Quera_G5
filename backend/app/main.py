@@ -14,9 +14,10 @@ from app.db.leases import sweep_expired_runs
 from app.db.startup import check_setup
 from app.dependencies import Resources, provide
 from app.error_handlers import add_error_handlers
+from app.modules.auth.router import router as auth_router
 from app.modules.health.router import router as health_router
 
-FEATURE_ROUTERS = (health_router,)
+FEATURE_ROUTERS = (health_router, auth_router)
 
 
 def create_app(settings: WebSettings | None = None) -> FastAPI:

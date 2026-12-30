@@ -14,7 +14,8 @@ example.
 | `router.py` | Checks who is asking, then calls one service function | Query the database |
 | `service.py` | Checks, locks and changes data | Know about HTTP |
 
-Then add your router to `FEATURE_ROUTERS` in `backend/app/main.py`. Its addresses start with `/api`.
+Then add your router to `FEATURE_ROUTERS` in `backend/app/main.py`. New public feature routes use
+`/api/v1`, as in the auth module. The existing `/api/health` route remains available.
 
 A route asks for what it needs in its parameters. Everything on offer is in `app.dependencies`:
 `SessionDep`, `DatabaseDep`, `BackgroundDep` and `SettingsDep`.
@@ -78,7 +79,8 @@ async def add_note(
         return saved
 ```
 
-`CurrentOperator` will come from the `auth` module.
+Import `CurrentOperator` or `CurrentUser` from `app.modules.auth.dependencies`. See
+[Authentication](authentication.md) for the bearer-token flow.
 
 ## Transactions
 

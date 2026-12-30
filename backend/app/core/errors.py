@@ -24,6 +24,7 @@ class UnauthorizedError(AppError):
     """Nobody is logged in, or the login is no longer valid."""
 
     status_code = 401
+    headers: ClassVar[Mapping[str, str]] = {"WWW-Authenticate": "Bearer"}
 
 
 class ForbiddenError(AppError):
