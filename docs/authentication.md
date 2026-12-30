@@ -5,6 +5,9 @@
 - `POST /api/v1/auth/login` accepts JSON with `username` and `password`. It returns an
   `access_token`, `token_type` of `bearer`, and `expires_in` in seconds.
 - `GET /api/v1/auth/me` returns the current account's ID, username, full name and role.
+- `GET /api/v1/trips` uses the bearer token to return the signed-in passenger's trips,
+  newest first. It returns an empty list when the passenger has no trips and 403 for
+  support operators.
 - `POST /api/v1/auth/logout` revokes the presented session and returns 204. Repeating logout
   with the same unexpired token is safe. Other sessions remain valid.
 

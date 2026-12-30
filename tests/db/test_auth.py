@@ -1,6 +1,7 @@
 """Authentication through the API and the real web database role."""
 
 from collections.abc import AsyncIterator
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -14,7 +15,7 @@ from app.dependencies import Resources, provide
 from app.main import create_app
 from app.modules.auth.dependencies import CurrentOperator
 from app.modules.auth.schemas import UserResponse
-from tests.db.records import Records
+from tests.db.records import FOUND_AT, Records
 from tests.web import browser
 
 PASSWORD = "test credential for authentication"  # noqa: S105
@@ -125,6 +126,47 @@ async def test_role_change_invalidates_existing_tokens(
     token = await sign_in(auth_client, "passenger")
     await records.owner.execute("UPDATE users SET role = 'operator' WHERE username = 'passenger'")
     assert (await auth_client.get("/api/v1/auth/me", headers=bearer(token))).status_code == 401
+
+
+@pytest.mark.usefixtures("accounts")
+async def test_trip_list_is_scoped_to_the_signed_in_passenger(
+    auth_client: httpx.AsyncClient, records: Records
+) -> None:
+    first = await records.owner.fetchval("SELECT id FROM users WHERE username = 'passenger'")
+    second = await records.user(
+        "passenger", username="second", password_hash=await hash_password(PASSWORD)
+    )
+    vehicle = await records.vehicle()
+    own_trip = await records.trip(passenger_id=first, vehicle_id=vehicle)
+    latest_trip = await records.trip(passenger_id=first, vehicle_id=vehicle, ended_at=FOUND_AT)
+    other_trip = await records.trip(
+        passenger_id=second, vehicle_id=vehicle, ended_at=FOUND_AT + timedelta(hours=1)
+    )
+
+    answer = await auth_client.get(
+        "/api/v1/trips",
+        headers=bearer(await sign_in(auth_client, "passenger")),
+        params={"passenger_id": str(second)},
+    )
+    assert answer.status_code == 200
+    assert [trip["id"] for trip in answer.json()] == [str(latest_trip), str(own_trip)]
+    assert answer.headers["cache-control"] == "no-store"
+    second_answer = await auth_client.get(
+        "/api/v1/trips", headers=bearer(await sign_in(auth_client, "second"))
+    )
+    assert second_answer.status_code == 200
+    assert [trip["id"] for trip in second_answer.json()] == [str(other_trip)]
+
+
+@pytest.mark.usefixtures("accounts")
+async def test_trip_list_requires_a_passenger_account(auth_client: httpx.AsyncClient) -> None:
+    assert (await auth_client.get("/api/v1/trips")).status_code == 401
+    operator = await sign_in(auth_client, "operator")
+    assert (await auth_client.get("/api/v1/trips", headers=bearer(operator))).status_code == 403
+    passenger = await sign_in(auth_client, "passenger")
+    answer = await auth_client.get("/api/v1/trips", headers=bearer(passenger))
+    assert answer.status_code == 200
+    assert answer.json() == []
 
 
 async def test_login_rate_limit_returns_retry_after(
