@@ -4,8 +4,7 @@ A web application for tracking items left behind after a ride. Passengers report
 chat, an assistant asks follow-up questions, and support operators match the report with what
 drivers have found.
 
-**Status:** the backend foundation and JWT authentication are implemented. The remaining feature
-workflows and frontend are not built yet.
+**Status:** authentication and trips are implemented. See [Browser application](#browser-application) for UI coverage and pending APIs.
 
 ## Requirements
 
@@ -116,3 +115,60 @@ run `uv run pytest -m "not db"` for the rest.
 - [Operations](docs/operations.md): starting, stopping, backup and recovery.
 - [Development guide](docs/development-guide.md): branches, commits, settings, migrations
   and packages.
+
+## Browser application
+
+Run the backend above, then start a second terminal at the repository root.
+Use Node.js 24 and pnpm 11 (tested with 24.24.0 and 11.25.0).
+
+```bash
+cd frontend
+pnpm install --frozen-lockfile --ignore-scripts
+pnpm dev
+```
+
+Open the local URL printed by Vite and use a test account above. The development proxy
+forwards /api to http://127.0.0.1:8000. Serve the production build from frontend/dist
+with /api on the same HTTPS origin. The JWT and account-specific drafts stay in tab memory.
+Reloading clears both. Times are displayed in Tehran time.
+
+Login, logout, identity and passenger trips use the FastAPI routes. The remaining screens
+require a [workflow adapter](frontend/agent.md). Until connected, writes are disabled
+and an unavailable-service notice is shown. No model key belongs in the browser.
+See [browser checks](RESULTS.md#browser-checks) for tests and outstanding integration work.
+
+### Delivery path
+
+The first two steps exist in the UI. Dashed arrows describe pending backend integration.
+
+```mermaid
+flowchart TD
+  A["Items.tsx · RecordCard"] --> B["App.tsx · Workspace.run"]
+  B -.-> C["Workflow.execute · reservation ID and client action ID"]
+  C -.-> D["CurrentOperator · lock_case · verify owner and active reservation"]
+  D -.-> E["One PostgreSQL transaction · deliver reservation, close case, record_event, append passenger message"]
+  E -.-> F["Workflow.read · latest"]
+  F --> G["Items and Support · Chat"]
+```
+
+The service must roll back every delivery change on failure. After an uncertain response,
+the client refreshes and reuses the original action ID and payload on an identical retry.
+A cancellation targets its original reservation. Looking up the current reservation by item
+could cancel a later claimant's reservation. The browser test checks the ID sent by the form.
+The database replay scenario is pending.
+
+For handoff, applying responses in arrival order would let a delayed response restore the
+previous owner. The UI test applies revision 2 followed by revision 1 and checks that the
+previous operator's draft remains visible with sending disabled.
+
+### Team
+
+| Jira work | Contributor |
+| --- | --- |
+| Database and seed | Kamyar Nakhaei |
+| Authentication and trips | Mehrnoosh Mashouf |
+| Chat and streaming | Sepehr Yekta |
+| Support cases | Negar Parvaresh |
+| Found items | Alex.zareee |
+| Reservations and delivery | setare gholamzade |
+| Frontend, integration and QA | Mojtaba Poshtvan |

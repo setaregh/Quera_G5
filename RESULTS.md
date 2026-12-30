@@ -117,7 +117,7 @@ the other 375 passed three times in a row.
 ## Not tested
 
 - **A second computer.** So far, everything ran on one.
-- **Every feature, the frontend and the AI provider.** They do not exist yet. In the tests for AI runs, a
+- **End-to-end workflows and the real AI provider.** See [browser checks](#browser-checks). In the tests for AI runs, a
   small stand-in takes the place of the real worker.
 - **A real rolling restart** with old and new processes together. The number of connections was tested
   with simulated workers.
@@ -142,3 +142,63 @@ Windows. Temporary test settings were removed after the run.
 The lint, formatting and type checks passed. The focused authentication, token, migration and
 database-rights run also passed 46 tests. The full suite remains to be run in the documented
 Compose environment on a supported operating system.
+
+## Browser checks
+
+Run from frontend/ after installing the locked dependencies in the README.
+Windows, Node.js 24.24.0, pnpm 11.25.0.
+
+| Command | Expected | Observed |
+| --- | --- | --- |
+| `pnpm build` | TypeScript and production bundle succeed | Passed, Vite 7.3.8 transformed 1,866 modules |
+| `pnpm test` | All UI assertions pass | 1 file passed, 10 tests passed in 12.74 s |
+| `node check-api.mjs` | Four seeded accounts sign in, verify role and trips, sign out and lose access | Blocked at first login, ECONNREFUSED 127.0.0.1:8000 |
+
+The smoke script needs a running seeded development API. Docker and uv were unavailable here.
+The UI suite uses jsdom with controlled fetch and workflow responses.
+
+| UI exercise | Expected and observed in Vitest |
+| --- | --- |
+| Passenger login and logout | Bearer header on trips and logout, no web storage entries |
+| Invalid credentials | Login error displayed |
+| Handoff | Revision 2 (Amir) then 1 (Sara) leaves Amir responsible, Sara's draft retained and send disabled |
+| Passenger message | Markdown rendered, HTML image and private note absent |
+| Composer | Separate drafts, blank and Shift+Enter ignored, Enter sends once |
+| Lost acknowledgement | Retry keeps ID, next intentional message gets a new ID |
+| Merged aliases | Both codes find one item, cancellation requires reason and carries original reservation ID |
+| Session expiry | A 401 on read returns to login |
+| Interrupted reply | Stop, retry and escalation are distinct from sending a message |
+| Stale summary | New result leaves edited text intact and disables stale approval |
+
+### Pending integration checks
+
+These require the missing routes and a real database. None have run here. For the six core
+pytest cases use HTTP requests, mock only the model, and verify committed rows from another
+connection. For races start the second request before the first returns.
+
+| Exercise | Required observation |
+| --- | --- |
+| Read another passenger's case, request notes and try accepting | No disclosure or mutation |
+| Send same message ID twice, then new ID | Two messages and two model calls |
+| Two operators accept, then both send | One owner and only that owner's reply |
+| Escalate during stream and accept | Ordered messages, incomplete response marked, no later chunks |
+| Reserve one item from two cases concurrently | One active reservation, other case still open |
+| Cancel, reserve for next case, replay old cancellation | Second reservation active, one cancellation event |
+| Merge F-71 and F-82 with one reservation, retry old view | Same item and history, stale write rejected, F-93 independent |
+| Merge with two active reservations | Blocked until one is cancelled |
+| Fail before delivery commit | Reservation active, case open, no delivery event or message |
+| Drop delivery acknowledgement and retry | One delivery, closed case, one event and one message |
+| Hold first browser response for 3 s, hand off in another browser | Record actual response order and both panels. Within 2 s show new owner, preserve old draft, reject old owner via API |
+| Cut model and backend separately after chunk two | Report survives, partial reply visible, retry and escalation available |
+| Correct color while generating summary | Flag old result, retain strap and corrected color in 180-token budget, exclude internal data |
+
+Start C-16 through C-19 together. After the first chunk, open C-20 and save one note
+before the streams finish. Reopen and verify one note and no messages crossing cases.
+Timing and usage remain unmeasured until the server's offline model mode exists.
+
+| Chat | First chunk | Total | Requests | Input tokens | Output tokens |
+| --- | --- | --- | --- | --- | --- |
+| C-16 | — | — | — | — | — |
+| C-17 | — | — | — | — | — |
+| C-18 | — | — | — | — | — |
+| C-19 | — | — | — | — | — |
