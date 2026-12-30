@@ -14,9 +14,11 @@ them on logout. Use HTTPS in deployment and keep tokens out of URLs and logs.
 
 ## Implementation
 
-`app.modules.auth.dependencies.CurrentUser` checks the signature, expiry, live session and
-active account on every request. Use `CurrentOperator` for routes requiring an operator.
-Roles come from the database. Session records contain no JWT or password.
+`app.modules.auth.dependencies.CurrentUser` verifies the JWT signature and expiry and checks
+that its user ID and role match the active account associated with the live session.
+Use `CurrentOperator` for routes requiring an operator.
+Tokens issued before the role claim was added require a fresh login. Session records contain
+no JWT or password.
 
 The server signs HS256 tokens with `JWT_SECRET`, which must be at least 32 characters.
 Changing it invalidates existing tokens. Logout revocation is stored in PostgreSQL.

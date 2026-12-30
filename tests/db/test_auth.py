@@ -118,6 +118,15 @@ async def test_deactivation_invalidates_existing_tokens(
     assert (await auth_client.get("/api/v1/auth/me", headers=bearer(token))).status_code == 401
 
 
+@pytest.mark.usefixtures("accounts")
+async def test_role_change_invalidates_existing_tokens(
+    auth_client: httpx.AsyncClient, records: Records
+) -> None:
+    token = await sign_in(auth_client, "passenger")
+    await records.owner.execute("UPDATE users SET role = 'operator' WHERE username = 'passenger'")
+    assert (await auth_client.get("/api/v1/auth/me", headers=bearer(token))).status_code == 401
+
+
 async def test_login_rate_limit_returns_retry_after(
     auth_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

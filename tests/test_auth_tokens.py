@@ -8,6 +8,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.core.errors import UnauthorizedError
+from app.db.enums import UserRole
 from app.modules.auth.limits import LoginLimiter, RateLimitedError
 from app.modules.auth.tokens import ACCESS_LIFETIME, AUDIENCE, ISSUER, issue_token, verify_token
 
@@ -16,20 +17,23 @@ SECRET = SecretStr("test-signing-key-" * 5)
 
 def test_token_round_trip() -> None:
     user_id, session_id = uuid.uuid4(), uuid.uuid4()
-    token = issue_token(user_id, session_id, datetime.now(UTC) + ACCESS_LIFETIME, SECRET)
+    role = UserRole.PASSENGER
+    token = issue_token(user_id, session_id, role, datetime.now(UTC) + ACCESS_LIFETIME, SECRET)
 
     claims = verify_token(token, SECRET)
-    assert (claims.user_id, claims.session_id) == (user_id, session_id)
+    assert (claims.user_id, claims.session_id, claims.role) == (user_id, session_id, role)
 
 
 @pytest.mark.parametrize(
-    "problem", ["expired", "issuer", "audience", "missing", "subject", "algorithm"]
+    "problem",
+    ["expired", "issuer", "audience", "missing", "subject", "algorithm", "missing_role", "role"],
 )
 def test_invalid_tokens_are_rejected(problem: str) -> None:
     now = datetime.now(UTC)
     payload: dict[str, object] = {
         "sub": str(uuid.uuid4()),
         "sid": str(uuid.uuid4()),
+        "role": "passenger",
         "iat": int((now - timedelta(minutes=2)).timestamp()),
         "exp": int((now + timedelta(minutes=2)).timestamp()),
         "iss": ISSUER,
@@ -48,6 +52,10 @@ def test_invalid_tokens_are_rejected(problem: str) -> None:
         payload["sub"] = "not-a-uuid"
     elif problem == "algorithm":
         algorithm = "HS384"
+    elif problem == "missing_role":
+        del payload["role"]
+    elif problem == "role":
+        payload["role"] = "admin"
     token = jwt.encode(payload, SECRET.get_secret_value(), algorithm=algorithm)
 
     with pytest.raises(UnauthorizedError) as error:
@@ -56,7 +64,9 @@ def test_invalid_tokens_are_rejected(problem: str) -> None:
 
 
 def test_token_signed_with_another_key_is_rejected() -> None:
-    token = issue_token(uuid.uuid4(), uuid.uuid4(), datetime.now(UTC) + ACCESS_LIFETIME, SECRET)
+    token = issue_token(
+        uuid.uuid4(), uuid.uuid4(), UserRole.PASSENGER, datetime.now(UTC) + ACCESS_LIFETIME, SECRET
+    )
     with pytest.raises(UnauthorizedError):
         verify_token(token, SecretStr("another-test-signing-key-" * 3))
 
