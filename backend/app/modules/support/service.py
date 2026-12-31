@@ -9,9 +9,11 @@ from sqlalchemy.orm.interfaces import ORMOption
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from app.db.enums import (
     CaseStatus,
+    CloseOutcome,
     EventType,
     ItemType,
     MessageStatus,
+    ReservationStatus,
     RunEndReason,
     RunStatus,
     SenderType,
@@ -19,11 +21,20 @@ from app.db.enums import (
 )
 from app.db.history import record_event
 from app.db.leases import end_run
-from app.db.locks import lock_case, lock_model_run
-from app.models import Case, CaseEvent, InternalNote, Message, ModelRun, Trip, User
-from app.modules.support.schemas import AcceptCase, CaseList, HandOffCase, NewNote, NewReply
+from app.db.locks import lock_case, lock_items, lock_model_run, lock_reservation
+from app.models import Case, CaseEvent, InternalNote, Message, ModelRun, Reservation, Trip, User
+from app.modules.support.schemas import (
+    AcceptCase,
+    CaseList,
+    CloseCase,
+    HandOffCase,
+    NewNote,
+    NewReply,
+)
 
 ACCEPTED_MESSAGE = "کارشناس پروندۀ شما را پذیرفت."
+CANCELLED_MESSAGE = "رزرو وسیله برای پروندۀ شما لغو شد."
+CLOSED_MESSAGE = "پروندۀ شما بدون تحویل وسیله بسته شد."
 
 _SUMMARY: tuple[ORMOption, ...] = (
     joinedload(Case.assigned_operator),
@@ -137,6 +148,32 @@ async def hand_off_case(
             to_operator_id=colleague,
         )
         await record_event(session, case, event, tell_passenger=None)
+        return await _load_detail(session, case.id)
+
+
+async def close_case(
+    session: AsyncSession, case_id: uuid.UUID, operator_id: uuid.UUID, action: CloseCase
+) -> Case:
+    async with session.begin():
+        case = await lock_case(session, case_id)
+        done = await _find_event(session, operator_id, action.client_action_id, EventType.CLOSED)
+        if done is not None:
+            _require_same_request(done.case_id == case.id and done.reason == action.reason)
+            return await _load_detail(session, case.id)
+
+        _require_responsible(case, operator_id)
+        await _cancel_reservations(session, case, operator_id, action)
+        case.status = CaseStatus.CLOSED
+        case.close_outcome = CloseOutcome.NOT_DELIVERED
+        case.close_reason = action.reason
+        case.closed_at = func.clock_timestamp()
+        event = CaseEvent(
+            event_type=EventType.CLOSED,
+            actor_id=operator_id,
+            client_action_id=action.client_action_id,
+            reason=action.reason,
+        )
+        await record_event(session, case, event, tell_passenger=CLOSED_MESSAGE)
         return await _load_detail(session, case.id)
 
 
@@ -263,6 +300,34 @@ async def _stop_assistant(session: AsyncSession, case_id: uuid.UUID) -> None:
     for run_id in running.all():
         run = await lock_model_run(session, run_id)
         await end_run(session, run, RunEndReason.OPERATOR_TOOK_OVER)
+
+
+async def _cancel_reservations(
+    session: AsyncSession, case: Case, operator_id: uuid.UUID, action: CloseCase
+) -> None:
+    active = await session.execute(
+        select(Reservation.id, Reservation.item_id)
+        .where(Reservation.case_id == case.id, Reservation.status == ReservationStatus.ACTIVE)
+        .order_by(Reservation.id)
+    )
+    rows = active.all()
+    if not rows:
+        return
+    await lock_items(session, *(item_id for _, item_id in rows))
+    for reservation_id, _ in rows:
+        reservation = await lock_reservation(session, reservation_id)
+        reservation.status = ReservationStatus.CANCELLED
+        reservation.cancel_reason = action.reason
+        reservation.ended_by_id = operator_id
+        reservation.ended_at = func.clock_timestamp()
+        event = CaseEvent(
+            event_type=EventType.RESERVATION_CANCELLED,
+            actor_id=operator_id,
+            client_action_id=uuid.uuid5(action.client_action_id, str(reservation_id)),
+            reservation_id=reservation_id,
+            reason=action.reason,
+        )
+        await record_event(session, case, event, tell_passenger=CANCELLED_MESSAGE)
 
 
 def _require_responsible(case: Case, operator_id: uuid.UUID) -> None:

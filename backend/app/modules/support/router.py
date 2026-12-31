@@ -14,6 +14,7 @@ from app.modules.support.schemas import (
     CaseList,
     CaseSummaryResponse,
     ChatMessageResponse,
+    CloseCase,
     HandOffCase,
     NewNote,
     NewReply,
@@ -79,6 +80,14 @@ async def hand_off_case(
     case_id: uuid.UUID, action: HandOffCase, operator: CurrentOperator, session: SessionDep
 ) -> CaseDetailResponse:
     case = await service.hand_off_case(session, case_id, operator.id, action)
+    return CaseDetailResponse.model_validate(case)
+
+
+@router.post("/cases/{case_id}/close")
+async def close_case(
+    case_id: uuid.UUID, action: CloseCase, operator: CurrentOperator, session: SessionDep
+) -> CaseDetailResponse:
+    case = await service.close_case(session, case_id, operator.id, action)
     return CaseDetailResponse.model_validate(case)
 
 

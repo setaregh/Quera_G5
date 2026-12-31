@@ -12,17 +12,20 @@ import pytest
 
 from app.core.background import BackgroundWork
 from app.core.config import WebSettings
+from app.core.errors import ConflictError
 from app.core.passwords import hash_password
 from app.db.engine import Database
 from app.db.leases import OwnershipLostError, RunOwner, owned_run, start_run
 from app.dependencies import Resources, provide
 from app.main import create_app
 from app.models import Message
+from app.modules.support import service
+from scripts.check_integrity import find_problems
 from tests.db.records import FOUND_AT, Records
 from tests.web import browser
 
 if TYPE_CHECKING:
-    from tests.db.connections import Connect, Connection
+    from tests.db.connections import Connect, Connection, EngineFor
 
 SIGN_IN_TEXT = "test credential for the support panel"
 PASSENGER_SECRETS = ("Called the driver", "notes", "events", "assigned_operator")
@@ -156,6 +159,7 @@ async def test_passenger_can_neither_read_nor_change_anything(
             await person.post(
                 f"{case}/hand-off", client_action_id=uuid.uuid4(), to_operator_id=people.sara.id
             ),
+            await person.post(f"{case}/close", client_action_id=uuid.uuid4(), reason="x"),
             await person.post(f"{case}/notes", client_note_id=uuid.uuid4(), content="x"),
             await person.post(f"{case}/replies", client_message_id=uuid.uuid4(), content="x"),
         ]
@@ -600,3 +604,113 @@ async def test_asking_for_an_operator_keeps_the_responsible_one(
     )
     assert answer.json()["status"] == "in_progress"
     assert await records.value("cases", "assigned_operator_id", saras) == people.sara.id
+
+
+async def test_closing_frees_every_reserved_item_and_hides_the_reason(
+    people: People, saras: uuid.UUID, records: Records, engine_for: EngineFor
+) -> None:
+    items = [await records.item(), await records.item()]
+    reservations = [await records.reservation(item, saras) for item in items]
+    other = await records.reservation(await records.item())
+
+    answer = await people.sara.post(
+        f"/support/cases/{saras}/close", client_action_id=uuid.uuid4(), reason="Wrong colour"
+    )
+
+    assert answer.status_code == 200
+    case = answer.json()
+    assert (case["status"], case["close_outcome"]) == ("closed", "not_delivered")
+    assert case["close_reason"] == "Wrong colour"
+    assert case["closed_at"] is not None
+    assert [
+        (event["event_type"], event["reason"], event["actor"]["full_name"])
+        for event in case["events"]
+    ] == [
+        ("reservation_cancelled", "Wrong colour", "sara"),
+        ("reservation_cancelled", "Wrong colour", "sara"),
+        ("closed", "Wrong colour", "sara"),
+    ]
+    assert len(case["messages"]) == 3
+    assert not any("Wrong colour" in message["content"] for message in case["messages"])
+    for reservation in reservations:
+        assert await records.value("reservations", "status", reservation) == "cancelled"
+        assert await records.value("reservations", "ended_by_id", reservation) == people.sara.id
+    assert await records.value("reservations", "status", other) == "active"
+    async with engine_for("app_readonly").connect() as connection:
+        assert await find_problems(connection) == []
+    for item in items:
+        await records.reservation(item)
+    assert ids(await people.amir.get("/support/cases", list="closed")) == [str(saras)]
+
+
+async def test_repeated_close_does_not_cancel_the_next_reservation(
+    people: People, saras: uuid.UUID, records: Records
+) -> None:
+    item = await records.item()
+    await records.reservation(item, saras)
+    path = f"/support/cases/{saras}/close"
+    action = {"client_action_id": uuid.uuid4(), "reason": "No match"}
+
+    first = await people.sara.post(path, **action)
+    next_reservation = await records.reservation(item)
+    again = await people.sara.post(path, **action)
+    changed = await people.sara.post(path, **{**action, "reason": "Another"})
+
+    assert (first.status_code, again.status_code) == (200, 200)
+    assert again.json() == first.json()
+    assert (changed.status_code, code(changed)) == (409, "duplicate_request")
+    assert await records.value("reservations", "status", next_reservation) == "active"
+    assert await count(records, "case_events", saras) == 2
+
+
+async def test_only_the_responsible_operator_may_close(
+    people: People, saras: uuid.UUID, waiting: uuid.UUID, records: Records
+) -> None:
+    for operator, case in ((people.amir, saras), (people.sara, waiting)):
+        answer = await operator.post(
+            f"/support/cases/{case}/close", client_action_id=uuid.uuid4(), reason="x"
+        )
+        assert (answer.status_code, code(answer)) == (403, "not_responsible")
+        assert await records.value("cases", "closed_at", case) is None
+
+
+@pytest.mark.parametrize("reason", ["", "   "])
+async def test_closing_needs_a_reason(people: People, saras: uuid.UUID, reason: str) -> None:
+    answer = await people.sara.post(
+        f"/support/cases/{saras}/close", client_action_id=uuid.uuid4(), reason=reason
+    )
+    assert (answer.status_code, code(answer)) == (422, "invalid_request")
+
+
+async def test_two_closes_at_once_close_once(
+    people: People, saras: uuid.UUID, records: Records, connect: Connect
+) -> None:
+    await records.reservation(await records.item(), saras)
+    path = f"/support/cases/{saras}/close"
+    answers = await at_once(
+        await connect("app_user"),
+        saras,
+        *(people.sara.post(path, client_action_id=uuid.uuid4(), reason="x") for _ in range(2)),
+    )
+    assert sorted(answer.status_code for answer in answers) == [200, 409]
+    assert await count(records, "case_events", saras) == 2
+
+
+async def test_error_while_closing_leaves_the_reservation_active(
+    people: People, saras: uuid.UUID, records: Records, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reservation = await records.reservation(await records.item(), saras)
+
+    async def fail(*_: object) -> None:
+        raise ConflictError("test_failure", "Stopped before the end.")
+
+    monkeypatch.setattr(service, "_load_detail", fail)
+    answer = await people.sara.post(
+        f"/support/cases/{saras}/close", client_action_id=uuid.uuid4(), reason="x"
+    )
+
+    assert code(answer) == "test_failure"
+    assert await records.value("cases", "status", saras) == "in_progress"
+    assert await records.value("reservations", "status", reservation) == "active"
+    assert await count(records, "case_events", saras) == 0
+    assert await count(records, "messages", saras) == 0
