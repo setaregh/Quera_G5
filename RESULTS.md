@@ -39,16 +39,16 @@ must guarantee. The owner of each module adds the API test and its output here.
 
 | Scenario | Already tested in the database | Through the API |
 |---|---|---|
-| 1. Access | Rights of every database role. PostgreSQL does not know which passenger is asking. | Not tested |
+| 1. Access | Rights of every database role. PostgreSQL does not know which passenger is asking. | Support panel only: `test_passenger_can_neither_read_nor_change_anything` |
 | 2. Repeated message | The same ID is saved once, also when sent twice at the same moment | Not tested |
-| 3. Two operators | The second operator waits, and then sees who was first | Not tested |
-| 4. Slow model | A late answer cannot replace an interrupted reply | Not tested |
+| 3. Two operators | The second operator waits, and then sees who was first | `test_two_operators_accept_at_once_and_only_one_may_answer` |
+| 4. Slow model | A late answer cannot replace an interrupted reply | Accepting only, without streaming: `test_accepting_stops_the_reply_of_the_assistant` |
 | 5. Reservations at the same time | One of two transactions is refused | Not tested |
 | 6. Repeated cancellation | The second reservation stays active | Not tested |
 | Merging reports (p. 10) | All three codes, the old page, and two reserved items | Not tested |
 | Error during a delivery (p. 12) | An error undoes a whole transaction, shown with another change | Not tested |
 | Lost answer after a delivery (p. 12) | A repeated click adds one event | Not tested |
-| Late answer in the panel (p. 11) | Nothing | Not tested |
+| Late answer in the panel (p. 11) | Nothing | Backend only: `test_only_the_new_operator_may_answer_after_a_hand_off`. The browser test needs the frontend. |
 | Four chats at once | Overloaded workers stay within the planned connections, without a model | Not tested |
 
 ## What the foundation tests cover
