@@ -1,0 +1,29 @@
+{
+  "name": "lost-items-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-markdown": "^10.1.0",
+    "@fontsource/vazirmatn": "^5.2.0",
+    "lucide-react": "^0.562.0"
+  },
+  "devDependencies": {
+    "vite": "^7.3.0",
+    "typescript": "~5.9.3",
+    "tailwindcss": "^4.1.0",
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "vitest": "^4.0.0",
+    "jsdom": "^27.0.0",
+    "@testing-library/react": "^16.3.0",
+    "prettier": "^3.7.0"
+  }
+}
