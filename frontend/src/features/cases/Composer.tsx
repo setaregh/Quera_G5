@@ -1,29 +1,7 @@
 import { useState } from "react";
-import { types, type Action } from "./workflow";
-export type Run = (action: Action) => Promise<boolean>;
-export function Options({
-  values = types,
-}: {
-  values?: Record<string, string>;
-}) {
-  return Object.entries(values).map(([value, label]) => (
-    <option key={value} value={value}>
-      {label}
-    </option>
-  ));
-}
-const drafts = new Map<string, string>();
-export function useDraft(key: string) {
-  const [, render] = useState(0);
-  return [
-    drafts.get(key) ?? "",
-    (value: string) => {
-      if (value) drafts.set(key, value);
-      else drafts.delete(key);
-      render((n) => n + 1);
-    },
-  ] as const;
-}
+import { Button, Field, TextArea } from "../../design-system";
+import { useDraft } from "./useDraft";
+
 export function Composer({
   scope,
   label,
@@ -47,12 +25,19 @@ export function Composer({
     busy(false);
   }
   return (
-    <div className="grid gap-2">
-      <label>
-        {label}
-        <textarea
+    <form
+      className="grid gap-2"
+      aria-label={label}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void send();
+      }}
+    >
+      <Field label={label}>
+        <TextArea
           rows={3}
           maxLength={4000}
+          dir="auto"
           value={value}
           disabled={sending}
           onChange={(e) => {
@@ -70,13 +55,15 @@ export function Composer({
             }
           }}
         />
-      </label>
-      <div className="row">
-        <button disabled={disabled || sending || !value.trim()} onClick={send}>
-          {sending ? "در حال ثبت…" : label}
-        </button>
-        <small role="status">{result}</small>
+      </Field>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" disabled={disabled || sending || !value.trim()}>
+          {label}
+        </Button>
+        <small className="text-muted" role="status">
+          {sending ? "در حال ثبت…" : result}
+        </small>
       </div>
-    </div>
+    </form>
   );
 }
