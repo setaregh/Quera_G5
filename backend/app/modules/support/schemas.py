@@ -38,6 +38,11 @@ class HandOffCase(RequestSchema):
     to_operator_id: uuid.UUID
 
 
+class CloseCase(RequestSchema):
+    client_action_id: uuid.UUID
+    reason: WrittenText
+
+
 class NewNote(RequestSchema):
     client_note_id: uuid.UUID
     content: WrittenText

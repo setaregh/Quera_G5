@@ -10,6 +10,7 @@ answers 403 to a passenger. The fields are listed at `/docs` when the backend ru
 | `GET /support/operators` | The colleagues a case can be handed to | Every operator |
 | `POST /support/cases/{id}/accept` | Makes the operator responsible for a waiting case | Every operator |
 | `POST /support/cases/{id}/hand-off` | Makes a colleague responsible | The responsible operator |
+| `POST /support/cases/{id}/close` | Closes the case without delivery, with a `reason` | The responsible operator |
 | `POST /support/cases/{id}/notes` | Adds an internal note | Every operator |
 | `POST /support/cases/{id}/replies` | Answers the passenger | The responsible operator |
 | `POST /cases/{id}/operator-request` | Puts the case on the waiting list | The passenger of the case |
@@ -45,6 +46,13 @@ its status or operator and with each new message or note. **Ignore an answer who
 the one on the screen**, in the list and on the page. Text that the assistant is still streaming does not
 raise it. The version is only for display: the backend checks the responsible operator again on every
 action, after locking the case.
+
+## What closing without delivery does
+
+One transaction cancels every active reservation of the case, so its items are free again, and closes the
+case with the outcome `not_delivered`. The history keeps the reason, the operator and the time. The
+passenger is told about each cancellation and about the closing, but never the reason. Delivery closes a
+case by itself, see [Reservations](reservations.md).
 
 ## What accepting does
 
