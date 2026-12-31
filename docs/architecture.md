@@ -36,7 +36,11 @@ flowchart LR
 | `scripts/` | Reset, backup, restore, integrity check | Built |
 | `modules/health/` | A small example, and the health check | Built |
 | `modules/auth/` | JWT login, logout and account checks | Built |
-| Modules for trips, cases, chat, items, reservations and the assistant | The remaining features | Not built yet |
+| `modules/trips/` | The trips of a passenger | Built |
+| `modules/support/` | The [support panel](support-panel.md): lists, accepting, handing over, notes and replies | Built |
+| `modules/operator_requests/` | A passenger asks for an operator | Built |
+| `modules/reservations/` | Reserving, cancelling and delivering an item | Built |
+| Modules for new cases, chat, items and the assistant | The remaining features | Not built yet |
 | `frontend/` | The pages | Not built yet |
 
 Each part uses only parts below it: features use `db` and `core`, `db` uses `core`, and `core` uses

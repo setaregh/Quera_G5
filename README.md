@@ -108,6 +108,7 @@ run `uv run pytest -m "not db"` for the rest.
 - [Building a feature](docs/team-integration.md): **start here** to write a feature.
 - [Test results](RESULTS.md): what was tested, the real output, and what is not tested yet.
 - [Authentication](docs/authentication.md): login, logout and protected requests.
+- [Support panel](docs/support-panel.md): the API for operators, and live updates.
 - [Architecture](docs/architecture.md): the parts, and the path of a change.
 - [Decisions](docs/decisions/README.md): why it is built this way.
 - [Database](docs/database.md): tables, rules and how to use the models.
