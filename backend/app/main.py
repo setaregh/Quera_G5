@@ -1,4 +1,3 @@
-
 """Entry point of the web process."""
 
 from collections.abc import AsyncIterator
@@ -17,12 +16,13 @@ from app.dependencies import Resources, provide
 from app.error_handlers import add_error_handlers
 from app.modules.auth.router import router as auth_router
 from app.modules.health.router import router as health_router
-from app.modules.trips.router import router as trips_router
+from app.modules.items.router import router as items_router
 from app.modules.reservations.router import router as reservations_router
-
+from app.modules.trips.router import router as trips_router
 
 FEATURE_ROUTERS = (
     health_router,
+    items_router,
     auth_router,
     trips_router,
     reservations_router,
