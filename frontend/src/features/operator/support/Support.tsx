@@ -1,13 +1,17 @@
 import { useState } from "react";
-import { ArrowRight } from "lucide-react";
+import { MessagesSquare } from "lucide-react";
+import type { CaseView } from "../../../shared/workflow";
 import type { OperatorPanelProps } from "../types";
 import { Chat } from "../../cases/Chat";
 import { CaseDetails } from "./CaseDetails";
 import { CaseQueue } from "./CaseQueue";
+import { CaseSummary } from "./CaseSummary";
 import { Button, EmptyState, InlineAlert } from "../../../design-system";
 
 type SupportProps = OperatorPanelProps & {
   selected: string;
+  view: CaseView;
+  changeView: (view: CaseView) => void;
   connected: boolean;
   readError: string;
   actionError: string;
@@ -34,16 +38,19 @@ export function Support(props: SupportProps) {
       className="grid min-w-0 content-start gap-4"
       aria-labelledby="support-title"
     >
-      <h1 className="text-page font-bold" id="support-title" tabIndex={-1}>
+      <h1 className="sr-only" id="support-title" tabIndex={-1}>
         پنل پشتیبانی
       </h1>
       {actionError && !ticket && <InlineAlert>{actionError}</InlineAlert>}
       <div
-        className="group grid items-start gap-5 queue:grid-cols-[minmax(17rem,21rem)_minmax(0,1fr)]"
+        className="group grid items-start gap-4 queue:grid-cols-[22rem_minmax(0,1fr)] panes:h-[calc(100dvh-7rem)] panes:grid-rows-[minmax(0,1fr)] panes:items-stretch"
         data-detail={Boolean(ticket)}
       >
         <CaseQueue
           cases={data?.cases}
+          list={data?.list}
+          view={props.view}
+          changeView={props.changeView}
           userId={user.id}
           selected={selected}
           returnTo={lastOpened}
@@ -56,17 +63,11 @@ export function Support(props: SupportProps) {
           }}
         />
         <div
-          className="grid min-w-0 content-start gap-4 max-queue:group-data-[detail=false]:hidden"
+          className="@container flex min-w-0 flex-col gap-4 panes:min-h-0 max-queue:group-data-[detail=false]:hidden"
           data-queue-detail
         >
           {ticket ? (
             <>
-              <div>
-                <Button variant="secondary" onClick={() => open("")}>
-                  <ArrowRight size={16} aria-hidden="true" />
-                  بازگشت به صف
-                </Button>
-              </div>
               {actionError && <InlineAlert>{actionError}</InlineAlert>}
               {readError && (
                 <div className="grid justify-items-start gap-2 queue:hidden">
@@ -76,19 +77,35 @@ export function Support(props: SupportProps) {
                   </Button>
                 </div>
               )}
-              <div className="grid min-w-0 content-start items-start gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]">
-                <Chat ticket={ticket} user={user} run={run} />
+              <div className="grid min-w-0 content-start items-start gap-4 @2xl:grid-cols-[minmax(0,1fr)_18rem] @4xl:grid-cols-[minmax(0,1fr)_20rem] panes:min-h-0 panes:flex-1 panes:grid-rows-[minmax(0,1fr)] panes:items-stretch">
+                <Chat
+                  ticket={ticket}
+                  user={user}
+                  run={run}
+                  docked
+                  back={() => open("")}
+                  actions={
+                    <CaseSummary
+                      key={ticket.id}
+                      c={ticket}
+                      run={run}
+                      missing={props.missing?.includes("summaries")}
+                      error={actionError}
+                    />
+                  }
+                />
                 <CaseDetails key={ticket.id} c={ticket} {...props} />
               </div>
             </>
           ) : (
             <EmptyState
+              Icon={MessagesSquare}
               title="پرونده‌ای انتخاب نشده است."
-              className="rounded-panel border border-dashed border-control bg-surface"
+              className="flex-1 place-content-center rounded-panel border border-line bg-surface"
             >
-              {data?.cases.length ? (
+              {data?.list?.ids.length ? (
                 <p>
-                  برای مشاهدهٔ گفتگو و جزئیات، یک پرونده را از صف انتخاب کنید.
+                  برای مشاهدهٔ گفتگو و جزئیات، یک پرونده را از فهرست انتخاب کنید.
                 </p>
               ) : null}
             </EmptyState>

@@ -1,4 +1,5 @@
 const queueWidth = "52.001rem";
+const panesWidth = "72rem";
 
 export default {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
@@ -26,6 +27,7 @@ export default {
         muted: "#506876",
         line: "#dde6eb",
         control: "#647783",
+        field: "#cbd8df",
         primary: "#00695f",
         "primary-soft": "#e4f3ef",
         "primary-ink": "#005a50",
@@ -42,6 +44,9 @@ export default {
         "success-text": "#16603e",
         "error-bg": "#feecef",
         "error-text": "#972836",
+        danger: "#b02a3f",
+        "assistant-bg": "#efe9fb",
+        "assistant-text": "#6239a8",
       },
     },
   },
@@ -51,6 +56,10 @@ export default {
       addVariant(
         "sticky-queue",
         `@media (width >= ${queueWidth}) and (height >= 40rem)`,
+      );
+      addVariant(
+        "panes",
+        `@media (width >= ${panesWidth}) and (height >= 40rem)`,
       );
     },
   ],

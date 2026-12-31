@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   render,
   screen,
   fireEvent,
   cleanup,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { App } from "./App";
+import { ErrorBoundary } from "./ErrorBoundary";
 it("stops or retries the reply without sending the passenger message again", () => {
   const run = vi.fn();
   const message = { ...ticket.messages[0], sender: "assistant" as const };
@@ -36,28 +38,27 @@ it("stops or retries the reply without sending the passenger message again", () 
   expect(run.mock.calls[1][0].message).toBe("m");
 });
 it("keeps an edited summary when an old model result arrives", async () => {
-  const read = vi.fn<Workflow["read"]>();
   const draft = {
     id: "d",
     text: "old",
     status: "draft" as const,
     stale: false,
   };
-  read
-    .mockResolvedValueOnce({ ...data, cases: [{ ...ticket, summary: draft }] })
-    .mockResolvedValue({
-      ...data,
-      revision: 2,
-      cases: [{ ...ticket, summary: { ...draft, text: "late", stale: true } }],
-    });
+  let summary: StaffCase["summary"] = draft;
+  const read = readFrom(() => ({
+    ...data,
+    cases: [{ ...ticket, summary }],
+  }));
   auth(operator);
   render(<App gateway={{ read, execute: vi.fn() }} />);
   signIn();
   fireEvent.click(await screen.findByText("پرونده‌های من"));
   fireEvent.click(await screen.findByText(/C-14/));
+  fireEvent.click(screen.getByRole("button", { name: "خلاصهٔ گفتگو" }));
   fireEvent.change(screen.getByLabelText("متن خلاصه"), {
     target: { value: "edited" },
   });
+  summary = { ...draft, text: "late", stale: true };
   await screen.findByText(/قدیمی/, {}, { timeout: 3000 });
   expect(screen.getByDisplayValue("edited")).toBeTruthy();
   expect((screen.getByText("تأیید") as HTMLButtonElement).disabled).toBe(true);
@@ -71,6 +72,7 @@ import {
   type StaffCase,
   type Workflow,
 } from "../shared/workflow";
+import { fakeCasePage } from "../features/operator/support/fakeCasePage";
 import { HttpError, type User } from "../shared/api";
 const operator: User = {
   id: "a",
@@ -86,11 +88,12 @@ const ticket: StaffCase = {
   version: 1,
   kind: "bag",
   code: "C-14",
-  vehicle: "car",
+  passenger: "Niloofar",
+  vehicle: { name: "car", plate: "12", driver: "Ali" },
   ended: at,
   owner: { id: "a", name: "Sara" },
   status: "in_progress",
-  notes: ["private"],
+  notes: [{ author: "Sara", text: "private", at }],
   history: [],
   messages: [
     {
@@ -109,8 +112,25 @@ const data: Extract<Snapshot, { role: "operator" }> = {
   items: [],
   staff: [],
 };
+let revision = 0;
+const readFrom =
+  (current: () => typeof data): Workflow["read"] =>
+  async (_, view) => {
+    const next = current();
+    return {
+      ...next,
+      revision: ++revision,
+      list: fakeCasePage(next.cases, view, operator.id),
+    };
+  };
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+});
 afterEach(() => {
   cleanup();
+  sessionStorage.clear();
   vi.unstubAllGlobals();
 });
 function auth(user: User) {
@@ -149,7 +169,7 @@ function signIn() {
 it("names the main views and moves focus when the signed-in view changes", async () => {
   auth(operator);
   const gateway: Workflow = {
-    read: vi.fn().mockResolvedValue(data),
+    read: readFrom(() => data),
     execute: vi.fn(),
   };
   render(<App gateway={gateway} />);
@@ -162,6 +182,12 @@ it("names the main views and moves focus when the signed-in view changes", async
     name: "پنل پشتیبانی",
   });
   expect(document.activeElement).toBe(supportHeading);
+  expect(
+    within(screen.getByRole("banner")).getByRole("button", {
+      name: "پرونده‌ها",
+      current: "page",
+    }),
+  ).toBeTruthy();
   expect(
     screen
       .getByRole("link", { name: "رفتن به محتوای اصلی" })
@@ -198,10 +224,10 @@ it("names the main views and moves focus when the signed-in view changes", async
   );
 });
 
-it("searches all case states with a visible scope and preserves filters when returning to the queue", async () => {
+it("searches the chosen list first, then the other cases, and preserves filters when returning to the queue", async () => {
   auth(operator);
   const gateway: Workflow = {
-    read: vi.fn().mockResolvedValue(data),
+    read: readFrom(() => data),
     execute: vi.fn(),
   };
   render(<App gateway={gateway} />);
@@ -210,9 +236,16 @@ it("searches all case states with a visible scope and preserves filters when ret
     name: "جست‌وجوی پرونده",
   });
   fireEvent.change(search, { target: { value: "c-14" } });
-  expect(screen.getByText("جست‌وجو در همهٔ وضعیت‌ها")).toBeTruthy();
   expect(
-    screen.getByRole("button", { name: "منتظر کارشناس", pressed: false }),
+    await screen.findByRole("list", { name: "بقیهٔ پرونده‌ها" }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "پرونده‌های من" }));
+  expect((search as HTMLInputElement).value).toBe("c-14");
+  expect(await screen.findByRole("list", { name: "پرونده‌ها" })).toBeTruthy();
+  expect(screen.queryByRole("list", { name: "بقیهٔ پرونده‌ها" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "منتظر کارشناس" }));
+  expect(
+    screen.getByRole("button", { name: "منتظر کارشناس", pressed: true }),
   ).toBeTruthy();
   const row = await screen.findByRole("button", {
     name: /C-14.*در حال پیگیری.*Sara/,
@@ -223,8 +256,8 @@ it("searches all case states with a visible scope and preserves filters when ret
   expect(document.activeElement).toBe(row);
 
   fireEvent.change(search, { target: { value: "unknown" } });
-  expect(screen.getByText("پرونده‌ای پیدا نشد.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "پاک کردن فیلترها" }));
+  expect(await screen.findByText("پرونده‌ای پیدا نشد.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "پاک کردن جست‌وجو" }));
   expect((search as HTMLInputElement).value).toBe("");
   expect(document.activeElement).toBe(search);
   expect(
@@ -254,7 +287,7 @@ it("exposes the passenger report form as a named disclosure", async () => {
   expect(panel?.hidden).toBe(true);
 });
 
-it("uses bearer for passenger trips and logout, never persists the token", async () => {
+it("uses bearer for passenger trips and logout, forgets the token on logout", async () => {
   const fetch = auth(passenger);
   render(<App />);
   signIn();
@@ -263,8 +296,9 @@ it("uses bearer for passenger trips and logout, never persists the token", async
     "/api/v1/trips",
     expect.objectContaining({ headers: { Authorization: "Bearer sample" } }),
   );
-  expect(localStorage.length + sessionStorage.length).toBe(0);
+  expect(localStorage.length).toBe(0);
   fireEvent.click(screen.getByText("خروج"));
+  expect(sessionStorage.length).toBe(0);
   expect(fetch).toHaveBeenCalledWith(
     "/api/v1/auth/logout",
     expect.objectContaining({
@@ -272,6 +306,23 @@ it("uses bearer for passenger trips and logout, never persists the token", async
       headers: { Authorization: "Bearer sample" },
     }),
   );
+});
+it("stays signed in after a reload until the token expires", async () => {
+  auth(passenger);
+  render(<App />);
+  signIn();
+  await screen.findByText("گزارش جاماندگی");
+
+  cleanup();
+  render(<App />);
+  expect(await screen.findByText("گزارش جاماندگی")).toBeTruthy();
+
+  cleanup();
+  vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1800 * 1000);
+  render(<App />);
+  expect(screen.getByRole("form", { name: "ورود به حساب" })).toBeTruthy();
+  expect(sessionStorage.length).toBe(0);
+  vi.restoreAllMocks();
 });
 it("shows invalid login without granting access", async () => {
   vi.stubGlobal("fetch", async () =>
@@ -364,7 +415,7 @@ it("separates drafts and ignores shift-enter and whitespace", async () => {
   expect((box as HTMLTextAreaElement).value).toBe("");
   rerender(view("first"));
   fireEvent.keyDown(box, { key: "Enter" });
-  await screen.findByText("ثبت شد");
+  await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(""));
   expect(submit).toHaveBeenCalledTimes(1);
 });
 it("reuses the action ID on uncertain acknowledgement, then rotates it", async () => {
@@ -373,7 +424,7 @@ it("reuses the action ID on uncertain acknowledgement, then rotates it", async (
     .fn<Workflow["execute"]>()
     .mockRejectedValueOnce(new TypeError())
     .mockResolvedValue({});
-  render(<App gateway={{ read: async () => data, execute }} />);
+  render(<App gateway={{ read: readFrom(() => data), execute }} />);
   signIn();
   fireEvent.click(await screen.findByText("پرونده‌های من"));
   fireEvent.click(await screen.findByText(/C-14/));
@@ -383,7 +434,8 @@ it("reuses the action ID on uncertain acknowledgement, then rotates it", async (
   send();
   await screen.findByText("ثبت تأیید نشد");
   send();
-  await screen.findByText("ثبت شد");
+  await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(""));
+  expect(screen.queryByText("ثبت تأیید نشد")).toBeNull();
   fireEvent.change(box, { target: { value: "hi" } });
   send();
   await waitFor(() => expect(execute).toHaveBeenCalledTimes(3));
@@ -454,5 +506,38 @@ it("returns to login after an expired read", async () => {
   );
   signIn();
   await screen.findByText(/نشست پایان یافت/);
+  expect(sessionStorage.length).toBe(0);
   expect(screen.queryByText("پنل پشتیبانی")).toBeNull();
+});
+
+it("shows the login when the saved session is damaged", () => {
+  sessionStorage.setItem("session", "{broken");
+  render(<App />);
+  expect(screen.getByRole("heading", { name: "ورود به حساب" })).toBeTruthy();
+  expect(sessionStorage.getItem("session")).toBeNull();
+});
+
+it("signs in when the browser blocks storage", async () => {
+  auth(passenger);
+  const blocked = vi.spyOn(window, "sessionStorage", "get");
+  blocked.mockImplementation(() => {
+    throw new DOMException("blocked", "SecurityError");
+  });
+  render(<App />);
+  signIn();
+  expect(await screen.findByText("گزارش جاماندگی")).toBeTruthy();
+  blocked.mockRestore();
+});
+
+it("shows a way back when the page cannot be drawn", () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const Broken = () => {
+    throw new Error("broken");
+  };
+  render(
+    <ErrorBoundary>
+      <Broken />
+    </ErrorBoundary>,
+  );
+  expect(screen.getByRole("button", { name: "بارگذاری دوباره" })).toBeTruthy();
 });

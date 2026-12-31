@@ -22,6 +22,16 @@ export class HttpError extends Error {
       reservation_ended: "این رزرو پایان یافته است.",
       item_changed: "مشخصات وسیله تغییر کرده است.",
       case_closed: "پرونده بسته شده است.",
+      case_already_accepted: "کارشناس دیگری این پرونده را قبول کرده است.",
+      case_not_waiting: "مسافر هنوز درخواست کارشناس نداده است.",
+      not_responsible:
+        "این پرونده دست کارشناس دیگری است. پیش‌نویس شما محفوظ است.",
+      already_responsible: "این پرونده همین حالا هم با شماست.",
+      operator_not_found: "این همکار در دسترس نیست.",
+      case_not_assigned: "این پرونده دست شما نیست.",
+      case_not_found: "این پرونده پیدا نشد.",
+      duplicate_request: "این درخواست قبلاً ثبت شده است.",
+      not_connected: "این بخش هنوز به سرور متصل نیست.",
     };
     super(
       messages[code] ??
@@ -31,9 +41,11 @@ export class HttpError extends Error {
               ? "نام کاربری یا رمز عبور درست نیست."
               : "نشست پایان یافت. دوباره وارد شوید.",
             403: "اجازهٔ انجام این کار را ندارید.",
+            404: "موردی که می‌خواستید پیدا نشد.",
             409: "اطلاعات تغییر کرده است. وضعیت جدید را بررسی کنید.",
             422: "اطلاعات واردشده را بررسی کنید.",
             429: "تعداد تلاش‌ها زیاد است. کمی بعد دوباره تلاش کنید.",
+            503: "سرور الان شلوغ است. کمی بعد دوباره تلاش کنید.",
           } as Record<number, string>
         )[status] ??
         "ارتباط با سرور برقرار نشد.",
@@ -84,5 +96,30 @@ export async function login(username: string, password: string) {
   return { user, token, expires: Date.now() + expires_in * 1000 };
 }
 export type Session = Awaited<ReturnType<typeof login>>;
+const SESSION_KEY = "session";
+function storage() {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return undefined;
+  }
+}
+export function saveSession(session?: Session) {
+  if (session) storage()?.setItem(SESSION_KEY, JSON.stringify(session));
+  else storage()?.removeItem(SESSION_KEY);
+}
+export function savedSession(): Session | undefined {
+  const saved = storage()?.getItem(SESSION_KEY);
+  if (!saved) return undefined;
+  try {
+    const session: Session = JSON.parse(saved);
+    return session.user.role && session.expires > Date.now()
+      ? session
+      : undefined;
+  } catch {
+    saveSession();
+    return undefined;
+  }
+}
 export const errorText = (e: unknown) =>
   e instanceof HttpError ? e.message : "ارتباط قطع شد. دوباره تلاش کنید.";

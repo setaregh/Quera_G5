@@ -11,14 +11,16 @@ const tones = {
 
 export function StatusBadge({
   tone,
+  small = false,
   children,
 }: {
   tone: StatusTone;
+  small?: boolean;
   children: ReactNode;
 }) {
   return (
     <span
-      className={`inline-flex items-center rounded-control px-2 py-1 text-sm leading-[1.45] font-bold ${tones[tone]}`}
+      className={`inline-flex items-center leading-normal font-medium ${small ? "rounded-md px-1.5 py-px text-xs" : "rounded-lg px-2.5 py-1 text-sm"} ${tones[tone]}`}
     >
       {children}
     </span>

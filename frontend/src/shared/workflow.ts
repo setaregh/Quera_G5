@@ -21,7 +21,17 @@ export const availability = {
   reserved: "رزروشده",
   delivered: "تحویل‌شده",
 };
+export const events = {
+  operator_requested: "درخواست کارشناس",
+  accepted: "قبول پرونده",
+  handed_off: "واگذاری پرونده",
+  reserved: "رزرو وسیله",
+  reservation_cancelled: "لغو رزرو",
+  delivered: "تحویل وسیله",
+  closed: "بستن پرونده",
+};
 export type Kind = keyof typeof types;
+export type EventType = keyof typeof events;
 export type Message = {
   id: string;
   sender: "passenger" | "operator" | "assistant" | "system";
@@ -29,7 +39,7 @@ export type Message = {
   status: "streaming" | "failed" | "interrupted" | "complete";
   at: string;
 };
-type Staff = { id: string; name: string };
+export type Staff = { id: string; name: string };
 export type Ticket = {
   id: string;
   code: string;
@@ -41,10 +51,17 @@ export type Ticket = {
   version: number;
 };
 export type StaffCase = Ticket & {
-  vehicle: string;
+  passenger: string;
+  vehicle: { name: string; plate: string; driver: string };
   ended: string;
-  notes: string[];
-  history: { actor: string; event: string; reason?: string; at: string }[];
+  notes: { author: string; text: string; at: string }[];
+  history: {
+    type: EventType;
+    actor: string;
+    to?: string;
+    reason?: string;
+    at: string;
+  }[];
   summary?: {
     id: string;
     text: string;
@@ -69,9 +86,35 @@ export type Item = {
   reservation?: { id: string; ticket: string };
   matches: { ticket: string; why: string }[];
 };
+export type Queue = "waiting" | "mine" | "closed";
+export type CaseView = {
+  queue: Queue;
+  code: string;
+  kind: Kind | "";
+  page: number;
+};
+export type CasePage = {
+  view: CaseView;
+  page: number;
+  ids: string[];
+  more: boolean;
+};
+export const CASES_PER_PAGE = 20;
+export const firstView: CaseView = {
+  queue: "waiting",
+  code: "",
+  kind: "",
+  page: 1,
+};
 // UI projections only. Adapters must map actual server contracts when available.
 export type Snapshot = { revision: number } & (
-  | { role: "operator"; cases: StaffCase[]; items: Item[]; staff: Staff[] }
+  | {
+      role: "operator";
+      cases: StaffCase[];
+      list?: CasePage;
+      items: Item[];
+      staff: Staff[];
+    }
   | { role: "passenger"; cases: Ticket[] }
 );
 export type Action =
@@ -89,8 +132,10 @@ export type Action =
   | { type: "merge"; item: string; other: string; version: number };
 export type Run = (action: Action) => Promise<boolean>;
 
+export type Section = "items" | "summaries";
 export interface Workflow {
-  read(session: Session): Promise<Snapshot>;
+  missing?: Section[];
+  read(session: Session, view: CaseView, open: string): Promise<Snapshot>;
   execute(
     session: Session,
     action: Action,
@@ -103,7 +148,6 @@ export interface Workflow {
     onSnapshot: (data: Snapshot) => void,
   ): Promise<void>;
 }
-export const workflow: Workflow | undefined = undefined;
 export function latest(old: Snapshot | undefined, next: Snapshot) {
   return old && old.revision >= next.revision ? old : next;
 }

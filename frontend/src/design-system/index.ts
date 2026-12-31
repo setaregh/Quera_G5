@@ -1,5 +1,7 @@
 export { Button } from "./components/Button";
 export { Card } from "./components/Card";
+export { ConfirmDialog } from "./components/ConfirmDialog";
+export { Dialog } from "./components/Dialog";
 export { Input, Select, TextArea } from "./components/Controls";
 export { Field } from "./components/Field";
 export { FilterBar } from "./components/FilterBar";

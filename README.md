@@ -130,12 +130,12 @@ pnpm dev
 
 Open the local URL printed by Vite and use a test account above. The development proxy
 forwards /api to http://127.0.0.1:8000. Serve the production build from frontend/dist
-with /api on the same HTTPS origin. The JWT and account-specific drafts stay in tab memory.
-Reloading clears both. Times are displayed in Tehran time.
+with /api on the same HTTPS origin. The JWT stays in sessionStorage until logout,
+expiry or closing the tab. Account-specific drafts stay in memory, and reloading clears them. Times are displayed in Tehran time.
 
-Login, logout, identity and passenger trips use the FastAPI routes. The remaining screens
-require a [workflow adapter](frontend/agent.md). Until connected, writes are disabled
-and an unavailable-service notice is shown. No model key belongs in the browser.
+Login, logout, identity, passenger trips and the operator's support panel use the FastAPI routes.
+The passenger's chat, found items and summaries still require a [workflow adapter](frontend/agent.md).
+Until connected, their writes are disabled and an unavailable-service notice is shown. No model key belongs in the browser.
 See [browser checks](RESULTS.md#browser-checks) for tests and outstanding integration work.
 
 ### Delivery path

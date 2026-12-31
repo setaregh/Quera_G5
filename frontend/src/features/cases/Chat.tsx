@@ -1,51 +1,30 @@
 import { Button, Card, InlineAlert } from "../../design-system";
-import { useEffect, useId, useRef } from "react";
-import Markdown, { type Components } from "react-markdown";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import type { User } from "../../shared/api";
-import {
-  owns,
-  time,
-  types,
-  type Run,
-  type Ticket,
-} from "../../shared/workflow";
+import { owns, type Run, type Ticket } from "../../shared/workflow";
 import { Composer } from "./Composer";
-import { CaseStatusBadge } from "./CaseStatusBadge";
-
-const senders = {
-  passenger: "مسافر",
-  assistant: "دستیار",
-  operator: "کارشناس",
-  system: "سامانه",
-};
-const labels = {
-  complete: "ثبت شد",
-  streaming: "در حال نوشتن…",
-  failed: "خطا",
-  interrupted: "پاسخ ناقص",
-};
-const messageHeadings: Components = {
-  h1: "h3",
-  h2: "h3",
-  h3: "h3",
-  h4: "h3",
-  h5: "h3",
-  h6: "h3",
-};
+import { ChatHeader } from "./ChatHeader";
+import { ChatMessage, messageStates } from "./ChatMessage";
+import { senders } from "./senders";
 
 export function Chat({
   ticket: c,
   user,
   run,
   pageHeading = false,
+  docked = false,
+  back,
+  actions,
 }: {
   ticket: Ticket;
   user: User;
   run: Run;
   pageHeading?: boolean;
+  docked?: boolean;
+  back?: () => void;
+  actions?: ReactNode;
 }) {
   const headingId = useId();
-  const Heading = pageHeading ? "h1" : "h2";
   const staff = user.role === "operator";
   const active = owns(c, user.id);
   const ref = { ticket: c.id, version: c.version };
@@ -60,25 +39,17 @@ export function Chat({
     if (node && follow.current) node.scrollTop = node.scrollHeight;
   }, [c.id, last?.id, last?.content]);
   return (
-    <Card className="grid gap-4" aria-labelledby={headingId}>
-      <div className="flex flex-wrap items-center gap-3 justify-between">
-        <Heading
-          className={`font-bold ${pageHeading ? "text-page" : "text-section"}`}
-          id={headingId}
-          tabIndex={-1}
-          data-case-heading
-        >
-          {types[c.kind]} · <bdi>{c.code}</bdi>
-        </Heading>
-        <div className="flex flex-wrap items-center gap-3">
-          <CaseStatusBadge status={c.status} />
-          {c.owner && (
-            <small className="text-muted">
-              <bdi>{c.owner.name}</bdi>
-            </small>
-          )}
-        </div>
-      </div>
+    <Card
+      className={`@container flex flex-col gap-4 ${docked ? "p-5! @2xl:sticky @2xl:top-4 @2xl:max-h-[calc(100dvh-2rem)] panes:h-full" : ""}`}
+      aria-labelledby={headingId}
+    >
+      <ChatHeader
+        ticket={c}
+        headingId={headingId}
+        pageHeading={pageHeading}
+        back={back}
+        actions={actions}
+      />
       <div
         ref={log}
         onScroll={(e) => {
@@ -89,37 +60,20 @@ export function Chat({
         aria-label="پیام‌های گفتگو"
         aria-relevant="additions"
         tabIndex={0}
-        className="max-h-[53vh] overflow-auto"
+        className={`max-h-[53vh] -me-4 overflow-auto scrollbar-soft ${docked ? "panes:max-h-none panes:min-h-0 panes:flex-1" : ""}`}
       >
-        <ol className="flex flex-col gap-3" role="list">
+        {!c.messages.length && (
+          <p className="text-sm text-muted">هنوز پیامی ثبت نشده است.</p>
+        )}
+        <ol className="flex w-[100cqw] flex-col gap-3" role="list">
           {c.messages.map((m) => (
-            <li
-              key={m.id}
-              className={`max-w-[88%] rounded-[14px] px-4 py-3 whitespace-pre-wrap ${m.sender === user.role ? "self-start bg-message-own" : "self-end bg-neutral-bg"}`}
-            >
-              <small className="text-muted">
-                {senders[m.sender]} · <time dateTime={m.at}>{time(m.at)}</time>{" "}
-                · {labels[m.status]}
-              </small>
-              <div
-                dir="auto"
-                className="[&_a]:underline [&_h3]:font-bold [&_ol]:list-decimal [&_ol]:ps-6 [&_ul]:list-disc [&_ul]:ps-6 [&_pre]:overflow-auto [&_pre]:[direction:ltr]"
-              >
-                <Markdown
-                  skipHtml
-                  disallowedElements={["img"]}
-                  components={messageHeadings}
-                >
-                  {m.content}
-                </Markdown>
-              </div>
-            </li>
+            <ChatMessage key={m.id} message={m} mine={m.sender === user.role} />
           ))}
         </ol>
       </div>
       <p className="sr-only" role="status">
         {last?.sender === "assistant"
-          ? `${senders.assistant} · ${labels[last.status]}`
+          ? `${senders.assistant.name} · ${messageStates[last.status]}`
           : ""}
       </p>
       {!staff && (
@@ -156,7 +110,7 @@ export function Chat({
       )}
       {staff && !active && c.status !== "closed" && (
         <InlineAlert tone="warning">
-          فقط مسئول پرونده می‌تواند پاسخ بدهد. پیش‌نویس شما محفوظ است.
+          فقط کارشناس این پرونده می‌تواند پاسخ بدهد. پیش‌نویس شما محفوظ است.
         </InlineAlert>
       )}
       {c.status !== "closed" && (
@@ -165,6 +119,8 @@ export function Chat({
           scope={user.id + ":" + c.id + ":send"}
           disabled={staff ? !active : last?.status === "streaming"}
           label={staff ? "ارسال پاسخ به مسافر" : "ارسال پیام"}
+          placeholder={staff ? "پاسخ به مسافر…" : "پیام شما…"}
+          action="ارسال"
           submit={(text) => run({ ...ref, type: "send", text })}
         />
       )}

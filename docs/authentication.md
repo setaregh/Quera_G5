@@ -12,8 +12,9 @@
   with the same unexpired token is safe. Other sessions remain valid.
 
 Send the access token in the `Authorization: Bearer <token>` header for protected requests.
-Tokens expire after 30 minutes. Store them in memory in the future browser client and clear
-them on logout. Use HTTPS in deployment and keep tokens out of URLs and logs.
+Tokens expire after 30 minutes. The browser client keeps them in `sessionStorage`, so a reload does not
+sign the user out, and clears them on logout and expiry. Closing the tab clears them too. A script that
+runs on the page could read them, so never render HTML from messages. Use HTTPS in deployment and keep tokens out of URLs and logs.
 
 ## Implementation
 
