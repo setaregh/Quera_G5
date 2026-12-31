@@ -8,20 +8,28 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import asyncpg
+import httpx
 import pytest
 from alembic import command
+from fastapi import FastAPI
 from pydantic import SecretStr
 from sqlalchemy import URL, NullPool
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.core.admin_settings import AdminSettings, load_admin_settings
+from app.core.background import BackgroundWork
 from app.core.cli import CommandError
 from app.core.config import WebSettings, load_web_settings
+from app.core.passwords import hash_password
 from app.db.base import Base
 from app.db.engine import Database, create_database
 from app.db.schema import alembic_config
+from app.dependencies import Resources, provide
+from app.main import create_app
 from scripts.reset_dev_db import remove_everything
+from tests.db.auth import PASSWORD
 from tests.db.records import Records
+from tests.web import browser
 
 if TYPE_CHECKING:
     from tests.db.connections import Connect, Connection, EngineFor
@@ -142,3 +150,24 @@ async def database(web_settings: WebSettings) -> AsyncIterator[Database]:
     database = create_database(web_settings)
     yield database
     await database.close()
+
+
+@pytest.fixture
+def api_app(tables: None, database: Database, web_settings: WebSettings) -> FastAPI:
+    app = create_app(web_settings)
+    provide(app, Resources(web_settings, database, BackgroundWork()))
+    return app
+
+
+@pytest.fixture
+async def api_client(api_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    async with browser(api_app) as client:
+        yield client
+
+
+@pytest.fixture
+async def accounts(records: Records) -> None:
+    hashed = await hash_password(PASSWORD)
+    await records.user("passenger", username="passenger", password_hash=hashed)
+    await records.user("operator", username="operator", password_hash=hashed)
+    await records.user("passenger", username="inactive", password_hash=hashed, is_active=False)
