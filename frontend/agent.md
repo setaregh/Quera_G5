@@ -23,7 +23,7 @@ was visible among the numbered tasks.
 
 ## Adapter checklist
 
-Implement Workflow in src/workflow.ts when the routes exist. Its types describe the UI only.
+Implement Workflow in src/shared/workflow.ts when the routes exist. Its types describe the UI only.
 Keep the operator projection separate from passenger responses on the server. Authorize every
 write inside its transaction. Map stable conflict codes to HttpError and never include the
 driver's private mark or internal notes in chat, model requests or passenger errors.

@@ -14,9 +14,9 @@ from app.core.passwords import hash_password
 from app.main import create_app
 from app.modules.auth.dependencies import CurrentUser, VerifiedClaims, current_operator
 from app.modules.auth.schemas import UserResponse
+from tests.db.auth import PASSWORD, bearer, sign_in
 from tests.db.connections import eventually, until_blocks
 from tests.db.records import Records
-from tests.db.test_auth import PASSWORD, bearer, sign_in
 from tests.web import running
 
 VEHICLES = "/api/v1/vehicles"

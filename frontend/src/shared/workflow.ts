@@ -87,6 +87,8 @@ export type Action =
     ))
   | { type: "report"; report: Report; item?: string; version?: number }
   | { type: "merge"; item: string; other: string; version: number };
+export type Run = (action: Action) => Promise<boolean>;
+
 export interface Workflow {
   read(session: Session): Promise<Snapshot>;
   execute(
