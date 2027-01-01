@@ -15,6 +15,7 @@ from app.core.config import WebSettings
 from app.db.engine import Database
 from app.modules.auth.limits import LoginLimiter
 from app.modules.chat.model import ChatModel, MockModel
+from app.modules.summaries.model import MockSummaryModel
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,7 @@ class Resources:
     database: Database
     background: BackgroundWork
     model: ChatModel = field(default_factory=MockModel)
+    summary_model: ChatModel = field(default_factory=MockSummaryModel)
     login_limiter: LoginLimiter = field(default_factory=LoginLimiter)
 
 
@@ -54,6 +56,10 @@ def get_model(resources: ResourcesDep) -> ChatModel:
     return resources.model
 
 
+def get_summary_model(resources: ResourcesDep) -> ChatModel:
+    return resources.summary_model
+
+
 async def get_session(resources: ResourcesDep) -> AsyncIterator[AsyncSession]:
     async with resources.database.request_sessions() as session:
         yield session
@@ -62,6 +68,7 @@ async def get_session(resources: ResourcesDep) -> AsyncIterator[AsyncSession]:
 SettingsDep = Annotated[WebSettings, Depends(get_settings)]
 BackgroundDep = Annotated[BackgroundWork, Depends(get_background)]
 ModelDep = Annotated[ChatModel, Depends(get_model)]
+SummaryModelDep = Annotated[ChatModel, Depends(get_summary_model)]
 
 # For normal routes. A route that streams must ask for DatabaseDep instead and open short sessions,
 # because this one stays open until the whole answer is sent.

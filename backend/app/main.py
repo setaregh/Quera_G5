@@ -22,6 +22,8 @@ from app.modules.health.router import router as health_router
 from app.modules.items.router import router as items_router
 from app.modules.operator_requests.router import router as operator_requests_router
 from app.modules.reservations.router import router as reservations_router
+from app.modules.summaries.model import create_summary_model
+from app.modules.summaries.router import router as summaries_router
 from app.modules.support.router import router as support_router
 from app.modules.trips.router import router as trips_router
 
@@ -35,6 +37,7 @@ FEATURE_ROUTERS = (
     chat_router,
     operator_requests_router,
     support_router,
+    summaries_router,
 )
 
 
@@ -50,7 +53,8 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         background = BackgroundWork()
         try:
             await check_setup(database, settings)
-            provide(app, Resources(settings, database, background, create_model(settings)))
+            models = create_model(settings), create_summary_model(settings)
+            provide(app, Resources(settings, database, background, *models))
             background.start(sweep_expired_runs(database.background_sessions), "sweep")
             yield
         finally:

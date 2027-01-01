@@ -18,7 +18,7 @@ from app.core.passwords import hash_password
 from app.db.engine import Database
 from app.dependencies import Resources, provide
 from app.main import create_app
-from app.modules.chat import worker
+from app.modules.chat import reading, worker
 from app.modules.chat.model import MockModel, ModelError, ModelMessage
 from tests.db.auth import PASSWORD, bearer, sign_in
 from tests.db.connections import eventually
@@ -338,7 +338,7 @@ async def test_report_survives_a_failed_model_and_can_be_answered_again(
 
 
 async def test_model_that_hangs_is_given_up(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(worker, "REPLY_SECONDS", 0.5)
+    monkeypatch.setattr(reading, "ANSWER_SECONDS", 0.5)
     world.model.pause_after = 1
     reply = (await world.passenger.send(world.case)).json()["reply"]["id"]
     assert await world.end_of(reply) == ("What ", "failed")
