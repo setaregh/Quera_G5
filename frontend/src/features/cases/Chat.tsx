@@ -13,6 +13,7 @@ export function Chat({
   run,
   pageHeading = false,
   docked = false,
+  receiptOnly = false,
   back,
   actions,
 }: {
@@ -21,6 +22,7 @@ export function Chat({
   run: Run;
   pageHeading?: boolean;
   docked?: boolean;
+  receiptOnly?: boolean;
   back?: () => void;
   actions?: ReactNode;
 }) {
@@ -113,7 +115,13 @@ export function Chat({
           فقط کارشناس این پرونده می‌تواند پاسخ بدهد. پیش‌نویس شما محفوظ است.
         </InlineAlert>
       )}
-      {c.status !== "closed" && (
+      {receiptOnly && (
+        <InlineAlert tone="warning">
+          گزارش ثبت شد. کد پیگیری را نگه دارید. این رسید تا بازخوانی صفحه در
+          دسترس است و پیام‌های جدید در آن نمایش داده نمی‌شوند.
+        </InlineAlert>
+      )}
+      {!receiptOnly && c.status !== "closed" && (
         <Composer
           key={c.id}
           scope={user.id + ":" + c.id + ":send"}

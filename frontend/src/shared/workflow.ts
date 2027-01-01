@@ -128,11 +128,17 @@ export type Action =
       | { type: "reserve"; item: string; itemVersion: number; reason: string }
       | { type: "deliver" | "cancel"; reservation: string; reason: string }
     ))
-  | { type: "report"; report: Report; item?: string; version?: number }
+  | {
+      type: "report";
+      vehicleId?: string;
+      report: Report;
+      item?: string;
+      version?: number;
+    }
   | { type: "merge"; item: string; other: string; version: number };
 export type Run = (action: Action) => Promise<boolean>;
 
-export type Section = "items" | "summaries";
+export type Section = "items" | "summaries" | "chat";
 export interface Workflow {
   missing?: Section[];
   read(session: Session, view: CaseView, open: string): Promise<Snapshot>;
@@ -140,7 +146,7 @@ export interface Workflow {
     session: Session,
     action: Action,
     id: string,
-  ): Promise<{ ticket?: string }>;
+  ): Promise<{ ticket?: string; reportCode?: string }>;
   stream?(
     session: Session,
     message: string,

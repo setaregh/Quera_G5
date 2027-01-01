@@ -28,6 +28,7 @@ export function Workspace({
   const operatorSupport = user.role === "operator" && !inventory;
   const {
     snapshot: data,
+    reportCode,
     currentTicket: current,
     selectedTicket: ticket,
     readError: error,
@@ -141,8 +142,7 @@ export function Workspace({
         )}
         {inventory && noItems && (
           <InlineAlert tone="warning">
-            بخش وسایل پیداشده هنوز به سرور متصل نیست. امکان ثبت تغییرات وجود
-            ندارد.
+            ثبت گزارش راننده فعال است. فهرست و ویرایش وسایل هنوز در دسترس نیست.
           </InlineAlert>
         )}
         <p
@@ -170,7 +170,13 @@ export function Workspace({
                 >
                   بازگشت به سفرها
                 </Button>
-                <Chat ticket={current} user={user} run={run} pageHeading />
+                <Chat
+                  ticket={current}
+                  user={user}
+                  run={run}
+                  pageHeading
+                  receiptOnly={gateway?.missing?.includes("chat")}
+                />
               </>
             ) : (
               <Trips
@@ -183,6 +189,8 @@ export function Workspace({
             )
           ) : inventory ? (
             <Items
+              lookup={gateway ? { token: session.token, expire } : undefined}
+              reportCode={reportCode}
               data={data?.role === "operator" && !noItems ? data : undefined}
               user={user}
               run={run}

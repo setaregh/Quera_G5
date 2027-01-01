@@ -6,7 +6,11 @@ import type { OperatorPanelProps } from "../types";
 import { ReportEditor } from "./ReportEditor";
 import { ItemCard } from "./ItemCard";
 
-export function Items(props: OperatorPanelProps) {
+import type { Lookup } from "./VehicleLookup";
+
+export function Items(
+  props: OperatorPanelProps & { lookup?: Lookup; reportCode?: string },
+) {
   const editorId = useId();
   const [code, search] = useState("");
   const [car, vehicle] = useState("");
@@ -37,49 +41,59 @@ export function Items(props: OperatorPanelProps) {
           {adding ? "انصراف" : "ثبت وسیله"}
         </Button>
       </div>
+      {props.reportCode && !adding && (
+        <Card>
+          <p role="status">
+            آخرین گزارش راننده ثبت شد. کد پیگیری <bdi>{props.reportCode}</bdi>
+          </p>
+        </Card>
+      )}
       <div id={editorId} hidden={!adding}>
         {adding && (
           <Card>
             <ReportEditor
               run={props.run}
-              disabled={!props.data}
+              lookup={props.lookup}
+              disabled={!props.data && !props.lookup}
               done={() => add(false)}
             />
           </Card>
         )}
       </div>
-      <search
-        className="grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] gap-3"
-        aria-label="جست‌وجو در وسایل پیداشده"
-      >
-        <Field label="کد گزارش">
-          <Input
-            type="search"
-            dir="auto"
-            placeholder="کد گزارش راننده"
-            onChange={(e) => search(e.target.value)}
-          />
-        </Field>
-        <Field label="ماشین یا پلاک">
-          <Input
-            type="search"
-            dir="auto"
-            onChange={(e) => vehicle(e.target.value)}
-          />
-        </Field>
-        <Field label="نوع وسیله">
-          <Select onChange={(e) => filter(e.target.value)}>
-            <option value="">همهٔ وسایل</option>
-            <Options />
-          </Select>
-        </Field>
-        <Field label="وضعیت">
-          <Select onChange={(e) => change(e.target.value)}>
-            <option value="">همهٔ وضعیت‌ها</option>
-            <Options values={availability} />
-          </Select>
-        </Field>
-      </search>
+      {props.data && (
+        <search
+          className="grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] gap-3"
+          aria-label="جست‌وجو در وسایل پیداشده"
+        >
+          <Field label="کد گزارش">
+            <Input
+              type="search"
+              dir="auto"
+              placeholder="کد گزارش راننده"
+              onChange={(e) => search(e.target.value)}
+            />
+          </Field>
+          <Field label="ماشین یا پلاک">
+            <Input
+              type="search"
+              dir="auto"
+              onChange={(e) => vehicle(e.target.value)}
+            />
+          </Field>
+          <Field label="نوع وسیله">
+            <Select onChange={(e) => filter(e.target.value)}>
+              <option value="">همهٔ وسایل</option>
+              <Options />
+            </Select>
+          </Field>
+          <Field label="وضعیت">
+            <Select onChange={(e) => change(e.target.value)}>
+              <option value="">همهٔ وضعیت‌ها</option>
+              <Options values={availability} />
+            </Select>
+          </Field>
+        </search>
+      )}
       <p role="status" className={rows?.length === 0 ? undefined : "sr-only"}>
         {rows?.length === 0
           ? "وسیله‌ای پیدا نشد."

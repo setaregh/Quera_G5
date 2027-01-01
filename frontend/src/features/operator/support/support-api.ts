@@ -168,6 +168,23 @@ export const supportWorkflow: Workflow = {
     };
   },
   async execute(session, action, id) {
+    if (action.type === "report" && !action.item && action.vehicleId) {
+      const report = action.report;
+      const receipt = await request<{ tracking_code: string }>(
+        "driver-reports",
+        session.token,
+        {
+          client_report_id: id,
+          vehicle_id: action.vehicleId,
+          item_type: report.kind,
+          description: report.description.trim(),
+          found_place: report.place.trim(),
+          found_at: report.found,
+          private_mark: report.mark.trim() || null,
+        },
+      );
+      return { reportCode: receipt.tracking_code };
+    }
     const [path, body] = requestFor(action, id);
     if (!("ticket" in action)) throw new HttpError(501, "not_connected");
     await request(

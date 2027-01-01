@@ -26,6 +26,7 @@ export function useWorkspace({
   const [selectedTicket, setSelectedTicket] = useState("");
   const [caseView, setCaseView] = useState(firstView);
   const openCase = useRef("");
+  const [reportCode, setReportCode] = useState("");
   const [saving, setSaving] = useState(false);
   const lock = useRef(false);
   const alive = useRef(true);
@@ -56,12 +57,15 @@ export function useWorkspace({
   useEffect(() => {
     alive.current = true;
     refresh();
-    const timer = gateway ? setInterval(refresh, 1000) : undefined;
+    const timer =
+      gateway && user.role === "operator"
+        ? setInterval(refresh, 1000)
+        : undefined;
     return () => {
       alive.current = false;
       clearInterval(timer);
     };
-  }, [gateway, refresh]);
+  }, [gateway, refresh, user.role]);
   const currentTicket = snapshot?.cases.find((c) => c.id === selectedTicket);
   const stream =
     currentTicket?.status === "assistant" || currentTicket?.status === "waiting"
@@ -88,6 +92,7 @@ export function useWorkspace({
     try {
       const result = await gateway.execute(session, attempt.action, attempt.id);
       pending.delete(key);
+      if (result.reportCode) setReportCode(result.reportCode);
       if (result.ticket) selectTicket(result.ticket);
       return true;
     } catch (e) {
@@ -115,6 +120,7 @@ export function useWorkspace({
 
   return {
     snapshot,
+    reportCode,
     readError,
     actionError,
     selectedTicket,

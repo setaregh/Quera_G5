@@ -287,6 +287,124 @@ it("exposes the passenger report form as a named disclosure", async () => {
   expect(panel?.hidden).toBe(true);
 });
 
+it("opens a passenger case and escalates the acknowledged report", async () => {
+  const fetch = auth(passenger);
+  render(<App />);
+  signIn();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "گزارش جاماندگی" }),
+  );
+  const label = "ثبت گزارش و شروع گفتگو";
+  const form = screen.getByRole("form", { name: label });
+  fireEvent.change(within(form).getByRole("textbox"), {
+    target: { value: "کیف آبی" },
+  });
+  fetch.mockResolvedValueOnce(
+    Response.json(
+      {
+        id: "case-1",
+        tracking_code: "C-101",
+        item_type: "bag",
+        trip_id: "t",
+        status: "assistant",
+        created_at: at,
+      },
+      { status: 201 },
+    ),
+  );
+  fireEvent.submit(form);
+  await screen.findByText("C-101");
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/v1/cases",
+    expect.objectContaining({
+      method: "POST",
+      body: expect.stringContaining("client_message_id"),
+    }),
+  );
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fetch.mockResolvedValueOnce(
+    Response.json({ id: "case-1", status: "waiting" }),
+  );
+  fireEvent.click(screen.getByText("درخواست کارشناس"));
+  await screen.findByText("منتظر کارشناس");
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/v1/cases/case-1/operator-request",
+    expect.objectContaining({
+      body: expect.stringContaining("client_action_id"),
+    }),
+  );
+});
+
+it("registers the selected vehicle, clears edited selections and replays a lost receipt", async () => {
+  const reports: Record<string, string>[] = [];
+  const fetch = vi.fn(async (path: string, init: RequestInit) => {
+    if (path.endsWith("/login"))
+      return Response.json({ access_token: "demo", expires_in: 1800 });
+    if (path.endsWith("/me")) return Response.json(operator);
+    if (path.includes("/vehicles?"))
+      return Response.json({
+        vehicles: [
+          { id: "vehicle-id", plate: "۱۲ب۳۴۵", model: "پژو", color: "سفید" },
+        ],
+      });
+    if (path.endsWith("/driver-reports")) {
+      reports.push(JSON.parse(String(init.body)));
+      if (reports.length === 1) throw new TypeError();
+      return Response.json({ tracking_code: "F-101" }, { status: 201 });
+    }
+    return Response.json([]);
+  });
+  vi.stubGlobal("fetch", fetch);
+  render(<App />);
+  signIn();
+  fireEvent.click(await screen.findByText("وسایل پیداشده"));
+  fireEvent.click(screen.getByText("ثبت وسیله"));
+  const box = screen.getByRole("combobox", { name: "ماشین و پلاک" });
+  const change = (value: string) =>
+    fireEvent.change(box, { target: { value } });
+  const save = screen.getByRole("button", {
+    name: "ذخیرهٔ گزارش",
+  }) as HTMLButtonElement;
+  change("۱۲-");
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  expect(fetch.mock.calls.some(([path]) => path.includes("/vehicles?"))).toBe(
+    false,
+  );
+  change("12ب");
+  fireEvent.click(await screen.findByRole("option", { name: /پژو/ }));
+  expect(save.disabled).toBe(false);
+  change("۱۲ب");
+  expect(save.disabled).toBe(true);
+  await screen.findByRole("option", { name: /پژو/ });
+  fireEvent.keyDown(box, { key: "ArrowDown" });
+  fireEvent.keyDown(box, { key: "Enter" });
+  for (const [label, value] of [
+    ["محل پیدا شدن", "صندلی"],
+    ["توضیحات راننده", "کیف"],
+    ["نشانهٔ خصوصی", "برچسب"],
+    ["زمان پیدا شدن به وقت تهران", "2027-01-01T11:30"],
+  ]) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
+  fireEvent.click(save);
+  await waitFor(() => {
+    expect(reports.length).toBe(1);
+    expect(save.matches(":disabled")).toBe(false);
+  });
+  fireEvent.click(save);
+  await screen.findByText("F-101");
+  expect(reports[0]).toEqual({
+    vehicle_id: "vehicle-id",
+    client_report_id: expect.any(String),
+    item_type: "earbuds",
+    description: "کیف",
+    found_at: "2027-01-01T08:00:00.000Z",
+    found_place: "صندلی",
+    private_mark: "برچسب",
+  });
+  expect(reports[1]).toEqual(reports[0]);
+});
+
 it("uses bearer for passenger trips and logout, forgets the token on logout", async () => {
   const fetch = auth(passenger);
   render(<App />);
