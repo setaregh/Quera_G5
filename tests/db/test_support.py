@@ -220,6 +220,15 @@ async def test_lists_are_sorted_and_come_in_pages(people: People, records: Recor
     assert ids(await people.sara.get("/support/cases", list="closed")) == closed[::-1]
     page = await people.sara.get("/support/cases", list="waiting", limit="1", offset="1")
     assert ids(page) == [waiting[1]]
+    assert page.headers["x-total-count"] == "3"
+    for query, total in (
+        ({"list": "closed"}, "3"),
+        ({"list": "mine"}, "0"),
+        ({}, "6"),
+        ({"list": "waiting", "item_type": "bag"}, "0"),
+    ):
+        answer = await people.sara.get("/support/cases", limit="1", **query)
+        assert answer.headers["x-total-count"] == total
 
 
 @pytest.mark.parametrize("typed", ["C-14", "c-14", "14", " 14 ", "۱۴"])

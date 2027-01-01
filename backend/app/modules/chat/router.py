@@ -3,7 +3,7 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Response, status
+from fastapi import APIRouter, Depends, Header, Query, Response, status
 from fastapi.responses import StreamingResponse
 
 from app.dependencies import BackgroundDep, DatabaseDep, ModelDep, SessionDep
@@ -28,9 +28,15 @@ router = APIRouter(prefix="/v1/cases", tags=["chat"], dependencies=[Depends(_nev
 
 @router.get("")
 async def list_cases(
-    passenger: CurrentPassenger, session: SessionDep
+    passenger: CurrentPassenger,
+    session: SessionDep,
+    trip_id: uuid.UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
 ) -> list[PassengerCaseResponse]:
-    cases = await service.list_cases(session, passenger.id)
+    cases = await service.list_cases(
+        session, passenger.id, trip_id=trip_id, limit=limit, offset=offset
+    )
     return [PassengerCaseResponse.model_validate(case) for case in cases]
 
 
@@ -54,7 +60,7 @@ async def send_message(
     background: BackgroundDep,
     model: ModelDep,
 ) -> SentMessageResponse:
-    """Save a message. The assistant starts to answer it, unless an operator is responsible."""
+    """Save a message. The assistant answers it, unless an operator was asked for."""
     sent = await service.send_message(session, case_id, passenger.id, new)
     if sent.job is not None:
         background.start(write_reply(database, model, sent.job), f"reply {sent.job.reply_id}")

@@ -9,11 +9,10 @@ and driver report registration. Vehicle lookup uses the operator token. The UI s
 a private mark pending agreement on optionality. The receipt identifies a report, not the
 current inventory item after a merge.
 
-The passenger adapter in src/features/trips/passenger-api.ts reads passenger cases by trip,
-loads history in sequence order, requests the first reply after registration and supports
-messaging, stop, retry and escalation. The open chat polls every second for operator updates.
-src/features/cases/reply-stream.ts resumes SSE by Unicode code point offset. Use AI_MODE=mock
-on the server for local tests.
+The passenger adapter in src/features/trips/passenger-api.ts reads one page of cases and the open
+chat every second. useTripCases.ts loads the cases of a trip in parts and keeps them cached. An older
+answer never replaces a newer chat (isOlder.ts). src/features/cases/reply-stream.ts resumes SSE by
+Unicode code point offset. Use AI_MODE=mock on the server for local tests.
 
 ## Integration dependencies
 

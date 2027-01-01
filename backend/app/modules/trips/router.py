@@ -15,5 +15,4 @@ async def list_trips(
     passenger: CurrentPassenger, session: SessionDep, response: Response
 ) -> list[TripResponse]:
     response.headers["Cache-Control"] = "no-store"
-    trips = await service.list_trips(session, passenger.id)
-    return [TripResponse.model_validate(trip) for trip in trips]
+    return await service.list_trips(session, passenger.id)

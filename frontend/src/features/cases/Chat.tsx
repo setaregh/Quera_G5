@@ -1,17 +1,34 @@
-import { Button, Card, InlineAlert } from "../../design-system";
+import { Button, Card, InlineAlert, Spinner } from "../../design-system";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import type { User } from "../../shared/api";
-import { owns, type Run, type Ticket } from "../../shared/workflow";
+import {
+  owns,
+  type Message,
+  type Run,
+  type Ticket,
+} from "../../shared/workflow";
 import { Composer } from "./Composer";
+import { CopyCode } from "./CopyCode";
 import { ChatHeader } from "./ChatHeader";
 import { ChatMessage, messageStates } from "./ChatMessage";
 import { senders } from "./senders";
+import { SupporterIcon } from "./SupporterIcon";
+import { TypingDots } from "./TypingDots";
+
+const withoutRetried = (messages: Message[]) =>
+  messages.filter(
+    (m, i) =>
+      !(
+        m.sender === "assistant" &&
+        (m.status === "interrupted" || m.status === "failed") &&
+        messages[i + 1]?.sender === "assistant"
+      ),
+  );
 
 export function Chat({
   ticket: c,
   user,
   run,
-  pageHeading = false,
   docked = false,
   back,
   actions,
@@ -19,7 +36,6 @@ export function Chat({
   ticket: Ticket;
   user: User;
   run: Run;
-  pageHeading?: boolean;
   docked?: boolean;
   back?: () => void;
   actions?: ReactNode;
@@ -29,6 +45,15 @@ export function Chat({
   const active = owns(c, user.id);
   const ref = { ticket: c.id, version: c.version };
   const last = c.messages.at(-1);
+  const assisted = !staff && !c.owner && c.status !== "closed";
+  const canStop =
+    assisted && last?.sender === "assistant" && last.status === "streaming";
+  const canRetry =
+    assisted &&
+    c.status === "assistant" &&
+    (last?.sender === "passenger" ||
+      last?.status === "interrupted" ||
+      last?.status === "failed");
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   useEffect(() => {
@@ -37,7 +62,7 @@ export function Chat({
   useEffect(() => {
     const node = log.current;
     if (node && follow.current) node.scrollTop = node.scrollHeight;
-  }, [c.id, last?.id, last?.content]);
+  }, [c.id, c.status, last?.id, last?.content]);
   return (
     <Card
       className={`@container flex flex-col gap-4 ${docked ? "p-5! @2xl:sticky @2xl:top-4 @2xl:max-h-[calc(100dvh-2rem)] panes:h-full" : ""}`}
@@ -46,9 +71,22 @@ export function Chat({
       <ChatHeader
         ticket={c}
         headingId={headingId}
-        pageHeading={pageHeading}
         back={back}
-        actions={actions}
+        backLabel={staff ? "بازگشت به صف" : "بازگشت به فهرست"}
+        codeAction={!staff && <CopyCode code={c.code} />}
+        actions={
+          staff
+            ? actions
+            : c.status === "assistant" && (
+                <Button
+                  size="compact"
+                  onClick={() => run({ ...ref, type: "escalate" })}
+                >
+                  <SupporterIcon size={16} aria-hidden="true" />
+                  درخواست کارشناس
+                </Button>
+              )
+        }
       />
       <div
         ref={log}
@@ -63,73 +101,67 @@ export function Chat({
         className={`max-h-[53vh] -me-4 overflow-auto scrollbar-soft ${docked ? "panes:max-h-none panes:min-h-0 panes:flex-1" : ""}`}
       >
         {!c.messages.length && (
-          <p className="text-sm text-muted">هنوز پیامی ثبت نشده است.</p>
+          <p
+            role="status"
+            className={`text-sm text-muted ${c.loading ? "flex justify-center py-6" : ""}`}
+          >
+            {c.loading ? (
+              <Spinner size={20} label="در حال دریافت پیام‌ها" />
+            ) : (
+              "هنوز پیامی ثبت نشده است."
+            )}
+          </p>
         )}
         <ol className="flex w-[100cqw] flex-col gap-3" role="list">
-          {c.messages.map((m) => (
-            <ChatMessage key={m.id} message={m} mine={m.sender === user.role} />
+          {withoutRetried(c.messages).map((m) => (
+            <ChatMessage
+              key={m.id}
+              message={m}
+              mine={m.sender === user.role}
+              replaced={m !== last}
+              retry={
+                canRetry && m === last
+                  ? () => run({ ...ref, type: "retry", message: m.id })
+                  : undefined
+              }
+            />
           ))}
         </ol>
+        {!staff && c.status === "waiting" && (
+          <p
+            role="status"
+            className="mt-5 flex w-[100cqw] items-center justify-center gap-2 text-xs text-muted"
+          >
+            <SupporterIcon className="flex-none" size={16} aria-hidden="true" />
+            در انتظار پیوستن کارشناس
+            <TypingDots />
+          </p>
+        )}
       </div>
       <p className="sr-only" role="status">
         {last?.sender === "assistant"
           ? `${senders.assistant.name} · ${messageStates[last.status]}`
           : ""}
       </p>
-      {!staff && (
-        <div className="flex flex-wrap items-center gap-3">
-          {c.status === "assistant" && (
-            <Button
-              variant="soft"
-              onClick={() => run({ ...ref, type: "escalate" })}
-            >
-              درخواست کارشناس
-            </Button>
-          )}
-          {(c.status === "assistant" || c.status === "waiting") &&
-            last?.sender === "assistant" &&
-            (last.status === "streaming" ? (
-              <Button
-                onClick={() => run({ ...ref, type: "stop", message: last.id })}
-              >
-                توقف پاسخ
-              </Button>
-            ) : (
-              last.status !== "complete" && (
-                <Button
-                  onClick={() =>
-                    run({ ...ref, type: "retry", message: last.id })
-                  }
-                >
-                  تلاش دوباره
-                </Button>
-              )
-            ))}
-        </div>
-      )}
       {staff && !active && c.status !== "closed" && (
         <InlineAlert tone="warning">
           فقط کارشناس این پرونده می‌تواند پاسخ بدهد. پیش‌نویس شما محفوظ است.
         </InlineAlert>
       )}
-      {!staff &&
-        (c.status === "assistant" || c.status === "waiting") &&
-        last?.sender === "passenger" && (
-          <Button
-            onClick={() => run({ ...ref, type: "retry", message: last.id })}
-          >
-            دریافت پاسخ دستیار
-          </Button>
-        )}
       {c.status !== "closed" && (
         <Composer
           key={c.id}
           scope={user.id + ":" + c.id + ":send"}
           disabled={staff ? !active : last?.status === "streaming"}
           label={staff ? "ارسال پاسخ به مسافر" : "ارسال پیام"}
-          placeholder={staff ? "پاسخ به مسافر…" : "پیام شما…"}
+          placeholder={staff ? "پاسخ به مسافر…" : " "}
           action="ارسال"
           submit={(text) => run({ ...ref, type: "send", text })}
+          stop={
+            last && canStop
+              ? () => run({ ...ref, type: "stop", message: last.id })
+              : undefined
+          }
         />
       )}
     </Card>

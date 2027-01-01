@@ -48,6 +48,8 @@ export type Ticket = {
   status: keyof typeof states;
   owner?: { name: string; id?: string };
   messages: Message[];
+  loading?: boolean;
+  created?: string;
   version: number;
 };
 export type StaffCase = Ticket & {
@@ -98,6 +100,7 @@ export type CasePage = {
   page: number;
   ids: string[];
   more: boolean;
+  total: number;
 };
 export const CASES_PER_PAGE = 20;
 export const firstView: CaseView = {
@@ -115,7 +118,7 @@ export type Snapshot = { revision: number } & (
       items: Item[];
       staff: Staff[];
     }
-  | { role: "passenger"; cases: Ticket[] }
+  | { role: "passenger"; cases: Ticket[]; list?: Omit<CasePage, "total"> }
 );
 export type Action =
   | { type: "open"; trip: string; kind: Kind; text: string }

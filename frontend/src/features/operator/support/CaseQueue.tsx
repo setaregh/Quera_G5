@@ -1,11 +1,15 @@
-import { useId } from "react";
 import { FolderOpen, Inbox, SearchX } from "lucide-react";
 import { CaseList } from "./CaseList";
 import { CaseFilters } from "./CaseFilters";
-import { PageControls } from "./PageControls";
-import { Button, EmptyState, InlineAlert } from "../../../design-system";
 import {
-  CASES_PER_PAGE,
+  Button,
+  EmptyState,
+  InlineAlert,
+  ListPanel,
+  PageControls,
+  Spinner,
+} from "../../../design-system";
+import {
   owns,
   type CasePage,
   type CaseView,
@@ -18,14 +22,6 @@ const emptyTexts: Record<Queue, string> = {
   mine: "پروندهٔ بازی ندارید.",
   closed: "پروندهٔ بسته‌شده‌ای نیست.",
 };
-
-const digits = (value: number) => value.toLocaleString("fa-IR");
-
-function describeCount(count: number, page: number, more: boolean) {
-  if (page === 1 && !more) return `${digits(count)} پرونده`;
-  const before = (page - 1) * CASES_PER_PAGE;
-  return `${digits(before + 1)} تا ${digits(before + count)}`;
-}
 
 type CaseQueueProps = {
   cases?: StaffCase[];
@@ -54,7 +50,6 @@ export function CaseQueue({
   retry,
   openCase,
 }: CaseQueueProps) {
-  const headingId = useId();
   const { queue, kind } = view;
   const code = view.code.trim();
   const ready = list?.view === view ? list : undefined;
@@ -74,27 +69,18 @@ export function CaseQueue({
   const loading = connected && !ready && !readError;
 
   return (
-    <section
-      className="@container grid min-w-0 rounded-panel border border-line bg-surface max-queue:group-data-[detail=true]:hidden sticky-queue:sticky sticky-queue:top-4 sticky-queue:flex sticky-queue:max-h-[calc(100dvh-2rem)] sticky-queue:flex-col sticky-queue:overflow-hidden"
-      aria-labelledby={headingId}
+    <ListPanel
+      Icon={FolderOpen}
+      title="پرونده‌ها"
+      status={
+        loading ? (
+          <Spinner label="در حال دریافت" />
+        ) : (
+          ready && `${ready.total.toLocaleString("fa-IR")} پرونده`
+        )
+      }
+      filters={<CaseFilters view={view} change={change} />}
     >
-      <div className="grid gap-3 p-5">
-        <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-2 gap-y-1">
-          <h2
-            className="flex items-center gap-2 text-base font-bold"
-            id={headingId}
-          >
-            <FolderOpen className="text-primary" size={18} aria-hidden="true" />
-            پرونده‌ها
-          </h2>
-          <p role="status" className="text-sm text-muted">
-            {loading
-              ? "در حال دریافت…"
-              : ready && describeCount(total, page, ready.more)}
-          </p>
-        </div>
-        <CaseFilters view={view} change={change} />
-      </div>
       {!connected && (
         <div className="grid gap-3 px-5 pb-5">
           <InlineAlert tone="warning">
@@ -134,6 +120,6 @@ export function CaseQueue({
           change={(next) => change({ page: next })}
         />
       )}
-    </section>
+    </ListPanel>
   );
 }

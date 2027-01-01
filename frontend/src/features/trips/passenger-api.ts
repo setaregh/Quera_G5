@@ -1,186 +1,190 @@
 import { HttpError, request, type Session } from "../../shared/api";
 import type {
-  Ticket,
-  Message,
-  Workflow,
+  Action,
+  CaseView,
   Snapshot,
+  Ticket,
+  Workflow,
 } from "../../shared/workflow";
+import { isOlder } from "../cases/isOlder";
 import { followReply } from "../cases/reply-stream";
+import {
+  toChat,
+  toTicket,
+  type PassengerCase,
+  type PassengerChat,
+} from "./passenger-case";
 
-type CaseRow = {
-  id: string;
-  tracking_code: string;
-  trip_id: string;
-  item_type: Ticket["kind"];
-  status: Ticket["status"];
-  version: number;
-  assigned_operator: { full_name: string } | null;
-};
-type ChatRow = CaseRow & {
-  messages: {
-    id: string;
-    seq: number;
-    sender_type: Message["sender"];
-    content: string;
-    status: Message["status"];
-    created_at: string;
-  }[];
-};
+const PASSENGER_CASES_PER_PAGE = 10;
 
-type Store = { revision: number; cases: Map<string, Ticket> };
+type Store = {
+  reads: number;
+  newest?: {
+    read: number;
+    view: CaseView;
+    cases: PassengerCase[];
+    more: boolean;
+    open: string;
+  };
+  chats: Map<string, Ticket>;
+};
 const stores = new WeakMap<Session, Store>();
-function storeFor(session: Session) {
-  let store = stores.get(session);
-  if (!store) {
-    store = { revision: 0, cases: new Map() };
-    stores.set(session, store);
-  }
+let revision = 0;
+
+function storeOf(session: Session): Store {
+  const store = stores.get(session) ?? {
+    reads: 0,
+    chats: new Map(),
+  };
+  stores.set(session, store);
   return store;
 }
-function snapshot(store: Store): Extract<Snapshot, { role: "passenger" }> {
+
+function keepNewest(store: Store, next: Ticket) {
+  const shown = store.chats.get(next.id);
+  if (!shown || !isOlder(next, shown)) store.chats.set(next.id, next);
+}
+
+function snapshotOf({ newest, chats }: Store): Snapshot {
+  if (!newest) return { role: "passenger", revision: ++revision, cases: [] };
+  const { view, cases, more, open } = newest;
+  const opened = chats.get(open);
+  const listed = cases.map((c) => {
+    const chat = chats.get(c.id);
+    return chat && chat.version >= c.version
+      ? chat
+      : toTicket(c, chat?.messages);
+  });
+  const ids = cases.map(({ id }) => id);
   return {
     role: "passenger",
-    revision: ++store.revision,
-    cases: [...store.cases.values()],
+    revision: ++revision,
+    cases: opened && !ids.includes(open) ? [...listed, opened] : listed,
+    list: { view, page: view.page, ids, more },
   };
 }
 
-function update(store: Store, row: CaseRow | ChatRow) {
-  const old = store.cases.get(row.id);
-  if (old && row.version < old.version) return;
-  const previous = new Map(old?.messages.map((m) => [m.id, m]));
-  const messages: Message[] =
-    "messages" in row
-      ? row.messages
-          .slice()
-          .sort((a, b) => a.seq - b.seq)
-          .map((m) => {
-            const known = previous.get(m.id);
-            // A streaming update may arrive after a newer delta or a terminal event at the same version.
-            if (
-              known &&
-              m.status === "streaming" &&
-              (known.status !== "streaming" ||
-                known.content.length > m.content.length)
-            )
-              return known;
-            return {
-              id: m.id,
-              sender: m.sender_type,
-              status: m.status,
-              content: m.content,
-              at: m.created_at,
-            };
-          })
-      : (old?.messages ?? []);
-  store.cases.set(row.id, {
-    id: row.id,
-    code: row.tracking_code,
-    trip: row.trip_id,
-    kind: row.item_type,
-    status: row.status,
-    version: row.version,
-    owner: row.assigned_operator
-      ? { name: row.assigned_operator.full_name }
-      : undefined,
-    messages,
+function listCases(token: string, filters: Record<string, string | number>) {
+  const query = new URLSearchParams(
+    Object.entries(filters).map(([name, value]) => [name, String(value)]),
+  );
+  return request<PassengerCase[]>(`cases?${query}`, token);
+}
+
+export async function listTripCases(
+  token: string,
+  tripId: string,
+  limit: number,
+  offset = 0,
+) {
+  const found = await listCases(token, { trip_id: tripId, limit, offset });
+  return found.map((c) => toTicket(c));
+}
+
+async function loadChat(store: Store, token: string, id: string) {
+  keepNewest(store, toChat(await request<PassengerChat>(`cases/${id}`, token)));
+}
+
+const askAssistant = (token: string, id: string) =>
+  request(`cases/${id}/reply`, token, undefined, "POST");
+
+async function openCase(
+  token: string,
+  action: Extract<Action, { type: "open" }>,
+  id: string,
+) {
+  const created = await request<{ id: string }>("cases", token, {
+    trip_id: action.trip,
+    item_type: action.kind,
+    summary: action.text,
+    client_message_id: id,
   });
+  try {
+    await askAssistant(token, created.id);
+  } catch (replyError) {
+    return { ticket: created.id, replyError };
+  }
+  return { ticket: created.id };
 }
 
 export const passengerWorkflow: Workflow = {
-  async read(session, _view, open) {
-    const store = storeFor(session);
-    if (open)
-      update(store, await request<ChatRow>("cases/" + open, session.token));
-    else {
-      const rows = await request<CaseRow[]>("cases", session.token);
-      for (const row of rows) update(store, row);
-      return {
-        ...snapshot(store),
-        cases: rows.map((row) => store.cases.get(row.id)!),
+  async read(session, view, open) {
+    const store = storeOf(session);
+    const read = ++store.reads;
+    const [cases] = await Promise.all([
+      listCases(session.token, {
+        limit: PASSENGER_CASES_PER_PAGE + 1,
+        offset: (view.page - 1) * PASSENGER_CASES_PER_PAGE,
+      }),
+      open && loadChat(store, session.token, open),
+    ]);
+    if (!store.newest || store.newest.read < read)
+      store.newest = {
+        read,
+        view,
+        cases: cases.slice(0, PASSENGER_CASES_PER_PAGE),
+        more: cases.length > PASSENGER_CASES_PER_PAGE,
+        open,
       };
-    }
-    return snapshot(store);
+    return snapshotOf(store);
   },
   async execute(session, action, id) {
-    const token = session.token;
-    if (action.type === "open") {
-      const created = await request<{ id: string }>("cases", token, {
-        trip_id: action.trip,
-        item_type: action.kind,
-        summary: action.text,
-        client_message_id: id,
-      });
-      try {
-        await request(
-          "cases/" + created.id + "/reply",
-          token,
-          undefined,
-          "POST",
-        );
-      } catch (replyError) {
-        return { ticket: created.id, replyError };
-      }
-      return { ticket: created.id };
-    }
+    const { token } = session;
+    if (action.type === "open") return openCase(token, action, id);
     if (!("ticket" in action)) throw new HttpError(501, "not_connected");
-    const base = "cases/" + action.ticket + "/";
+    const path = `cases/${action.ticket}`;
     switch (action.type) {
       case "send":
-        await request(base + "messages", token, {
-          content: action.text,
+        await request(`${path}/messages`, token, {
           client_message_id: id,
+          content: action.text,
         });
-        break;
+        return {};
+      case "retry":
+        await askAssistant(token, action.ticket);
+        return {};
+      case "stop":
+        await request(`${path}/stop`, token, undefined, "POST");
+        return {};
       case "escalate":
-        await request(base + "operator-request", token, {
+        await request(`${path}/operator-request`, token, {
           client_action_id: id,
         });
-        break;
-      case "stop":
-      case "retry":
-        await request(
-          base + (action.type === "stop" ? "stop" : "reply"),
-          token,
-          undefined,
-          "POST",
-        );
-        break;
+        return {};
       default:
         throw new HttpError(501, "not_connected");
     }
-    return {};
   },
-  async stream(session, ticket, id, signal, publish) {
-    const store = storeFor(session);
-    const initial = store.cases.get(ticket)?.messages.find((m) => m.id === id);
-    if (!initial) return;
+  async stream(session, ticket, message, signal, onSnapshot) {
+    const store = storeOf(session);
+    const { token } = session;
+    const replyOf = (chat?: Ticket) =>
+      chat?.messages.find(({ id }) => id === message);
+    const started = replyOf(store.chats.get(ticket));
+    if (!started) return;
     await followReply(
-      session.token,
+      token,
       ticket,
-      id,
-      initial.content,
+      message,
+      started.content,
       signal,
       (content, status) => {
-        const current = store.cases.get(ticket);
+        const chat = store.chats.get(ticket);
+        const reply = replyOf(chat);
         if (
-          !current ||
+          !chat ||
           signal.aborted ||
-          !["waiting", "assistant"].includes(current.status)
-        )
-          return;
-        const reply = current.messages.find((m) => m.id === id);
-        if (
-          !reply ||
-          reply.status !== "streaming" ||
+          reply?.status !== "streaming" ||
           content.length < reply.content.length
         )
           return;
-        const messages = current.messages.map((m) =>
-          m === reply ? { ...m, content, status } : m,
-        );
-        store.cases.set(ticket, { ...current, messages });
-        publish(snapshot(store));
+        store.chats.set(ticket, {
+          ...chat,
+          messages: chat.messages.map((m) =>
+            m === reply ? { ...m, content, status } : m,
+          ),
+        });
+        onSnapshot(snapshotOf(store));
       },
     );
   },

@@ -40,6 +40,7 @@ async def list_operators(operator: CurrentOperator, session: SessionDep) -> list
 async def list_cases(
     operator: CurrentOperator,
     session: SessionDep,
+    response: Response,
     case_list: Annotated[CaseList | None, Query(alias="list")] = None,
     tracking_code: Annotated[
         str | None, Query(min_length=1, max_length=20, pattern=WITHOUT_NUL)
@@ -48,7 +49,7 @@ async def list_cases(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
 ) -> list[CaseSummaryResponse]:
-    cases = await service.list_cases(
+    cases, total = await service.list_cases(
         session,
         operator.id,
         case_list=case_list,
@@ -57,6 +58,7 @@ async def list_cases(
         limit=limit,
         offset=offset,
     )
+    response.headers["X-Total-Count"] = str(total)
     return [CaseSummaryResponse.model_validate(case) for case in cases]
 
 
