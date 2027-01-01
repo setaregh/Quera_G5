@@ -42,6 +42,7 @@ once. Using an ID again for something else answers 409 `duplicate_request`.
 | 409 `summary_outdated` | The passenger has written since. Ask for a new summary. |
 | 409 `summary_not_a_draft` | It was reviewed already, or it failed |
 | 409 `nothing_to_summarize` | The passenger has not written anything |
+| 429 `too_many_summaries` | This case had five summaries in the last minute |
 | 409 `already_responsible`, 404 `operator_not_found` | The chosen colleague cannot take the case |
 
 ## Live updates and late answers
@@ -64,6 +65,9 @@ status is `failed` and the operator continues from the chat.
 
 - **Every request makes a new summary.** A late answer can therefore never replace text that an operator
   edited. A second click while one is being written returns the same one.
+- **`last_approved`** is the newest approved summary behind a newer one, or null. A failed or rejected
+  summary therefore never hides what an operator approved.
+- **One case gets at most five summaries per minute** (`limits.py`), because a real model costs money.
 - **`is_outdated`** is true once the passenger has written after the last message of the summary. Such a
   summary cannot be approved. The check and the approval hold the lock of the case.
 - **The input has at most 180 tokens,** with the instructions. If the chat is longer, the passenger's first
