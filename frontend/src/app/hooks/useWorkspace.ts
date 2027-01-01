@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText, HttpError, type Session } from "../../shared/api";
 import {
+  firstView,
   latest,
   type Action,
   type Run,
@@ -23,6 +24,8 @@ export function useWorkspace({
   const [readError, setReadError] = useState("");
   const [actionError, setActionError] = useState("");
   const [selectedTicket, setSelectedTicket] = useState("");
+  const [caseView, setCaseView] = useState(firstView);
+  const openCase = useRef("");
   const [saving, setSaving] = useState(false);
   const lock = useRef(false);
   const alive = useRef(true);
@@ -45,8 +48,11 @@ export function useWorkspace({
   );
   const refresh = useCallback(() => {
     if (gateway)
-      gateway.read(session).then(acceptSnapshot).catch(handleReadError);
-  }, [gateway, session, acceptSnapshot, handleReadError]);
+      gateway
+        .read(session, caseView, openCase.current)
+        .then(acceptSnapshot)
+        .catch(handleReadError);
+  }, [gateway, session, caseView, acceptSnapshot, handleReadError]);
   useEffect(() => {
     alive.current = true;
     refresh();
@@ -82,7 +88,7 @@ export function useWorkspace({
     try {
       const result = await gateway.execute(session, attempt.action, attempt.id);
       pending.delete(key);
-      if (result.ticket) setSelectedTicket(result.ticket);
+      if (result.ticket) selectTicket(result.ticket);
       return true;
     } catch (e) {
       if (e instanceof HttpError && e.status < 500 && e.status !== 401)
@@ -98,8 +104,12 @@ export function useWorkspace({
       refresh();
     }
   };
-  function openTicket(id: string) {
+  function selectTicket(id: string) {
+    openCase.current = id;
     setSelectedTicket(id);
+  }
+  function openTicket(id: string) {
+    selectTicket(id);
     setActionError("");
   }
 
@@ -110,6 +120,8 @@ export function useWorkspace({
     selectedTicket,
     currentTicket,
     saving,
+    caseView,
+    setCaseView,
     refresh,
     run,
     openTicket,

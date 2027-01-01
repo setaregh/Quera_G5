@@ -8,7 +8,7 @@ export function Field({
   children: ReactNode;
 }) {
   return (
-    <label className="grid gap-1 text-sm font-semibold">
+    <label className="grid gap-1 text-sm font-medium">
       <span>{label}</span>
       {children}
     </label>

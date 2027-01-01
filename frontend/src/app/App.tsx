@@ -5,14 +5,25 @@ import {
   useRef,
   useState,
 } from "react";
-import { errorText, login, logout, type Session } from "../shared/api";
-import { AppHeader } from "./layout/AppHeader";
+import {
+  errorText,
+  login,
+  logout,
+  savedSession,
+  saveSession,
+  type Session,
+} from "../shared/api";
 import { SignIn } from "../features/auth/SignIn";
 import { Workspace } from "./layout/Workspace";
-import { workflow, type Workflow } from "../shared/workflow";
+import type { Workflow } from "../shared/workflow";
+import { supportWorkflow } from "../features/operator/support/support-api";
 
-export function App({ gateway = workflow }: { gateway?: Workflow }) {
-  const [session, setSession] = useState<Session>();
+const workflows: Partial<Record<Session["user"]["role"], Workflow>> = {
+  operator: supportWorkflow,
+};
+
+export function App({ gateway }: { gateway?: Workflow }) {
+  const [session, setSession] = useState(savedSession);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const signedIn = Boolean(session);
@@ -31,6 +42,7 @@ export function App({ gateway = workflow }: { gateway?: Workflow }) {
   }, []);
 
   useEffect(() => {
+    saveSession(session);
     if (session) {
       const timer = setTimeout(expire, session.expires - Date.now());
       return () => clearTimeout(timer);
@@ -74,12 +86,12 @@ export function App({ gateway = workflow }: { gateway?: Workflow }) {
       >
         رفتن به محتوای اصلی
       </a>
-      <AppHeader
-        name={session.user.full_name}
-        operator={session.user.role === "operator"}
+      <Workspace
+        session={session}
+        gateway={gateway ?? workflows[session.user.role]}
+        expire={expire}
         onSignOut={() => void signOut(session.token)}
       />
-      <Workspace session={session} gateway={gateway} expire={expire} />
     </>
   );
 }

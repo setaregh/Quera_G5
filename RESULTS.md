@@ -159,7 +159,8 @@ The UI suite uses jsdom with controlled fetch and workflow responses.
 
 | UI exercise | Expected and observed in Vitest |
 | --- | --- |
-| Passenger login and logout | Bearer header on trips and logout, no web storage entries |
+| Passenger login and logout | Bearer header on trips and logout, no web storage entries after logout |
+| Reload | Still signed in, until the token expires |
 | Invalid credentials | Login error displayed |
 | Handoff | Revision 2 (Amir) then 1 (Sara) leaves Amir responsible, Sara's draft retained and send disabled |
 | Passenger message | Markdown rendered, HTML image and private note absent |
@@ -170,9 +171,22 @@ The UI suite uses jsdom with controlled fetch and workflow responses.
 | Interrupted reply | Stop, retry and escalation are distinct from sending a message |
 | Stale summary | New result leaves edited text intact and disables stale approval |
 
+### Support panel against the real backend
+
+Run on 31 December 2026 on macOS, Node.js 22.14.0, with two signed-in browser tabs and the seeded
+development database. In `src/features/operator/support/`, `support-api.test.ts` adds 11 tests of the adapter and
+`Support.test.tsx` adds 9 of the case list and page.
+
+| Exercise | Observed |
+| --- | --- |
+| A passenger asks for an operator | The case appears in both waiting lists without a reload |
+| Accept, reply, add a note and hand off | Saved, and shown in the other tab |
+| Close without delivery | Case in the closed list, reason in the history and not in the chat |
+| Hold an old case answer for 3 s and hand off meanwhile | New owner on the screen after 1.0 s, unchanged by the late answer. Draft kept, sending disabled, old owner refused with 403 `not_responsible` |
+
 ### Pending integration checks
 
-These require the missing routes and a real database. None have run here. For the six core
+These require the missing routes and a real database. Only the delayed browser response has run, see above. For the six core
 pytest cases use HTTP requests, mock only the model, and verify committed rows from another
 connection. For races start the second request before the first returns.
 

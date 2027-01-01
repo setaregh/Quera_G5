@@ -1,28 +1,37 @@
-import { useId, useRef, useState } from "react";
-import { ChevronLeft, Search } from "lucide-react";
-import { Options } from "../../../shared/components/Options";
-import { CaseStatusBadge } from "../../cases/CaseStatusBadge";
+import { useId } from "react";
+import { FolderOpen, Inbox, SearchX } from "lucide-react";
+import { CaseList } from "./CaseList";
+import { CaseFilters } from "./CaseFilters";
+import { PageControls } from "./PageControls";
+import { Button, EmptyState, InlineAlert } from "../../../design-system";
 import {
-  Button,
-  EmptyState,
-  Field,
-  FilterBar,
-  Input,
-  InlineAlert,
-  Select,
-} from "../../../design-system";
-import { owns, types, type StaffCase } from "../../../shared/workflow";
+  CASES_PER_PAGE,
+  owns,
+  type CasePage,
+  type CaseView,
+  type Queue,
+  type StaffCase,
+} from "../../../shared/workflow";
 
-const queues = [
-  { value: "waiting", label: "منتظر کارشناس" },
-  { value: "mine", label: "پرونده‌های من" },
-  { value: "closed", label: "بسته‌شده" },
-] as const;
+const emptyTexts: Record<Queue, string> = {
+  waiting: "پرونده‌ای منتظر کارشناس نیست.",
+  mine: "پروندهٔ بازی ندارید.",
+  closed: "پروندهٔ بسته‌شده‌ای نیست.",
+};
 
-type Queue = (typeof queues)[number]["value"];
+const digits = (value: number) => value.toLocaleString("fa-IR");
+
+function describeCount(count: number, page: number, more: boolean) {
+  if (page === 1 && !more) return `${digits(count)} پرونده`;
+  const before = (page - 1) * CASES_PER_PAGE;
+  return `${digits(before + 1)} تا ${digits(before + count)}`;
+}
 
 type CaseQueueProps = {
   cases?: StaffCase[];
+  list?: CasePage;
+  view: CaseView;
+  changeView: (view: CaseView) => void;
   userId: string;
   selected: string;
   returnTo: string;
@@ -34,6 +43,9 @@ type CaseQueueProps = {
 
 export function CaseQueue({
   cases,
+  list,
+  view,
+  changeView,
   userId,
   selected,
   returnTo,
@@ -43,176 +55,84 @@ export function CaseQueue({
   openCase,
 }: CaseQueueProps) {
   const headingId = useId();
-  const scopeId = useId();
-  const searchInput = useRef<HTMLInputElement>(null);
-  const [queue, setQueue] = useState<Queue>("waiting");
-  const [query, setQuery] = useState("");
-  const [kind, setKind] = useState("");
-  const code = query.trim().toLowerCase();
-  const rows = cases?.filter(
-    (ticket) =>
-      (code
-        ? ticket.code.toLowerCase().includes(code)
-        : queue === "mine"
-          ? owns(ticket, userId)
-          : ticket.status === queue) &&
-      (!kind || ticket.kind === kind),
+  const { queue, kind } = view;
+  const code = view.code.trim();
+  const ready = list?.view === view ? list : undefined;
+  const page = ready?.page ?? view.page;
+  const change = (next: Partial<CaseView>) =>
+    changeView({ ...view, page: 1, ...next });
+  const inQueue = (ticket: StaffCase) =>
+    queue === "mine" ? owns(ticket, userId) : ticket.status === queue;
+  const found = ready?.ids.flatMap(
+    (id) => cases?.find((ticket) => ticket.id === id) ?? [],
   );
-  const loading = connected && !cases && !readError;
-  const resultCount = rows && rows.length.toLocaleString("fa-IR");
+  const listed = found?.filter(inQueue) ?? [];
+  const others = code
+    ? (found?.filter((ticket) => !inQueue(ticket)) ?? [])
+    : [];
+  const total = listed.length + others.length;
+  const loading = connected && !ready && !readError;
 
   return (
     <section
-      className="grid min-w-0 rounded-panel border border-line bg-surface max-queue:group-data-[detail=true]:hidden sticky-queue:sticky sticky-queue:top-4 sticky-queue:flex sticky-queue:max-h-[calc(100dvh-2rem)] sticky-queue:flex-col"
+      className="@container grid min-w-0 rounded-panel border border-line bg-surface max-queue:group-data-[detail=true]:hidden sticky-queue:sticky sticky-queue:top-4 sticky-queue:flex sticky-queue:max-h-[calc(100dvh-2rem)] sticky-queue:flex-col sticky-queue:overflow-hidden"
       aria-labelledby={headingId}
     >
-      <div className="grid gap-3 p-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-          <h2 className="text-section font-bold" id={headingId}>
-            صف پرونده‌ها
+      <div className="grid gap-3 p-5">
+        <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          <h2
+            className="flex items-center gap-2 text-base font-bold"
+            id={headingId}
+          >
+            <FolderOpen className="text-primary" size={18} aria-hidden="true" />
+            پرونده‌ها
           </h2>
           <p role="status" className="text-sm text-muted">
             {loading
               ? "در حال دریافت…"
-              : resultCount !== undefined
-                ? `${resultCount} پرونده`
-                : ""}
+              : ready && describeCount(total, page, ready.more)}
           </p>
         </div>
-        <div
-          className="flex flex-wrap gap-1"
-          role="group"
-          aria-label="صف پرونده"
-        >
-          {queues.map(({ value, label }) => (
-            <Button
-              key={value}
-              variant="quiet"
-              size="compact"
-              aria-pressed={queue === value && !code}
-              onClick={() => {
-                setQueue(value);
-                setQuery("");
-              }}
-            >
-              {label}
-            </Button>
-          ))}
-        </div>
-        <FilterBar label="جست‌وجو در پرونده‌ها">
-          <Field label="جست‌وجوی پرونده">
-            <span className="relative grid items-center">
-              <Search
-                className="pointer-events-none absolute start-3 text-muted"
-                size={16}
-                aria-hidden="true"
-              />
-              <Input
-                insetIcon
-                ref={searchInput}
-                type="search"
-                dir="auto"
-                placeholder="کد پیگیری"
-                value={query}
-                aria-describedby={code ? scopeId : undefined}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </span>
-          </Field>
-          {code && (
-            <p className="text-sm text-muted" id={scopeId} role="status">
-              جست‌وجو در همهٔ وضعیت‌ها
-            </p>
-          )}
-          <Field label="نوع وسیله">
-            <Select
-              value={kind}
-              onChange={(event) => setKind(event.target.value)}
-            >
-              <option value="">همهٔ وسایل</option>
-              <Options />
-            </Select>
-          </Field>
-        </FilterBar>
+        <CaseFilters view={view} change={change} />
       </div>
       {!connected && (
-        <div className="grid gap-3 p-4">
+        <div className="grid gap-3 px-5 pb-5">
           <InlineAlert tone="warning">
             سرویس پرونده‌ها هنوز متصل نیست.
           </InlineAlert>
         </div>
       )}
       {readError && (
-        <div className="grid gap-3 p-4">
+        <div className="grid gap-3 px-5 pb-5">
           <InlineAlert>{readError}</InlineAlert>
           <Button variant="secondary" onClick={retry}>
             تلاش دوباره
           </Button>
         </div>
       )}
-      {rows?.length === 0 && (
+      {found && total === 0 && (
         <EmptyState
-          title={
-            cases?.length
-              ? "پرونده‌ای پیدا نشد."
-              : "هنوز پرونده‌ای ثبت نشده است."
-          }
-        >
-          {(code || kind) && (
-            <Button
-              variant="quiet"
-              onClick={() => {
-                setQuery("");
-                setKind("");
-                searchInput.current?.focus();
-              }}
-            >
-              پاک کردن فیلترها
-            </Button>
-          )}
-        </EmptyState>
+          Icon={code || kind ? SearchX : Inbox}
+          title={code || kind ? "پرونده‌ای پیدا نشد." : emptyTexts[queue]}
+        />
       )}
-      {rows && rows.length > 0 && (
-        <ul
-          className="grid gap-1 border-t border-line p-2 sticky-queue:overflow-y-auto"
-          role="list"
-          aria-label="پرونده‌ها"
-        >
-          {rows.map((ticket) => (
-            <li key={ticket.id}>
-              <button
-                type="button"
-                className="group/row grid min-h-18 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 rounded-control border border-line border-s-3 border-s-transparent bg-surface px-3 py-2 text-start font-normal text-ink enabled:hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-[.52] aria-pressed:border-s-primary aria-pressed:bg-primary-soft"
-                aria-pressed={selected === ticket.id}
-                data-queue-return-focus={
-                  returnTo === ticket.id ? "" : undefined
-                }
-                onClick={() => openCase(ticket.id)}
-              >
-                <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <strong className="group-aria-pressed/row:underline group-aria-pressed/row:underline-offset-4">
-                    {types[ticket.kind]}
-                  </strong>
-                  <bdi className="text-sm text-muted tabular-nums">
-                    {ticket.code}
-                  </bdi>
-                </span>
-                <ChevronLeft
-                  className="text-primary"
-                  size={18}
-                  aria-hidden="true"
-                />
-                <span className="col-span-full row-start-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <CaseStatusBadge status={ticket.status} />
-                  <span className="text-sm text-muted">
-                    <span className="sr-only">مسئول پرونده: </span>
-                    <bdi>{ticket.owner?.name ?? "بدون مسئول"}</bdi>
-                  </span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+      {total > 0 && (
+        <CaseList
+          key={`${queue}:${page}`}
+          listed={listed}
+          others={others}
+          showOwner={queue === "closed"}
+          selected={selected}
+          returnTo={returnTo}
+          openCase={openCase}
+        />
+      )}
+      {(view.page > 1 || list?.more) && (
+        <PageControls
+          page={page}
+          more={ready?.more ?? true}
+          change={(next) => change({ page: next })}
+        />
       )}
     </section>
   );

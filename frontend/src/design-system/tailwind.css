@@ -1,2 +1,18 @@
 @import "tailwindcss";
 @config "../../tailwind.config.js";
+
+@property --scroll-thumb {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+
+@utility scrollbar-soft {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+  transition: --scroll-thumb 300ms ease;
+  &:hover,
+  &:focus-visible {
+    --scroll-thumb: #bacbd3;
+  }
+}

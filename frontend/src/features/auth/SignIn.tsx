@@ -55,6 +55,7 @@ export function SignIn({
           </h1>
           <Field label="نام کاربری">
             <Input
+              small
               autoComplete="username"
               name="username"
               required
@@ -64,6 +65,7 @@ export function SignIn({
           </Field>
           <Field label="رمز عبور">
             <Input
+              small
               type="password"
               name="password"
               autoComplete="current-password"

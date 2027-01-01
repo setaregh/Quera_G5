@@ -151,7 +151,8 @@ export function ItemCard(props: OperatorPanelProps & { item: Item }) {
         {matches.map(({ c, why }) => (
           <li className="grid gap-2 rounded-xl bg-slate-50 p-4" key={c.id}>
             <h4 className="font-bold" id={`${headingId}-match-${c.id}`}>
-              <bdi>{c.code}</bdi> · <bdi>{c.vehicle}</bdi> ·{" "}
+              <bdi>{c.code}</bdi> · <bdi>{c.vehicle.name}</bdi> ·{" "}
+              <bdi>{c.vehicle.plate}</bdi> ·{" "}
               <time dateTime={c.ended}>{time(c.ended)}</time>
             </h4>
             <p>{c.messages[0]?.content}</p>

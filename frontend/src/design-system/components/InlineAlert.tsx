@@ -13,7 +13,7 @@ export function InlineAlert({
       : "bg-warning-bg text-warning-text";
   return (
     <p
-      className={`rounded-control px-3 py-2 ${colors}`}
+      className={`rounded-control px-3 py-2 text-sm ${colors}`}
       role={tone === "error" ? "alert" : undefined}
     >
       {children}

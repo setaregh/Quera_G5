@@ -4,7 +4,8 @@ Owner — Mojtaba Poshtvan · FPFA-28, FPFA-29, FPFA-30
 
 Objective — Let passengers report a loss and operators compare, reserve and return items.
 Status — React screens implemented. Login, identity, logout and trips use the existing HTTP contracts.
-Case and item workflows need server adapters. UI tests inject data directly. The application never
+The support panel uses src/features/operator/support/support-api.ts. The passenger's chat, found
+items and summaries need server adapters. UI tests inject data directly. The application never
 switches to sample data when an API fails.
 
 ## Integration dependencies
@@ -23,7 +24,9 @@ was visible among the numbered tasks.
 
 ## Adapter checklist
 
-Implement Workflow in src/shared/workflow.ts when the routes exist. Its types describe the UI only.
+Implement Workflow from src/shared/workflow.ts when the routes exist: extend support-api.ts for
+operators, remove the finished section from its `missing` list, and add a passenger workflow to
+`workflows` in src/app/App.tsx. Its types describe the UI only.
 Keep the operator projection separate from passenger responses on the server. Authorize every
 write inside its transaction. Map stable conflict codes to HttpError and never include the
 driver's private mark or internal notes in chat, model requests or passenger errors.

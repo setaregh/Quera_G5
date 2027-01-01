@@ -1,0 +1,291 @@
+import { afterEach, expect, it, vi } from "vitest";
+import type { Session } from "../../../shared/api";
+import type { CaseDetail } from "./server-case";
+import { supportWorkflow } from "./support-api";
+import {
+  firstView,
+  type Action,
+  type CaseView,
+} from "../../../shared/workflow";
+
+const at = "2026-12-01T16:00:00Z";
+const sara = { id: "a", full_name: "Sara" };
+const amir = { id: "b", full_name: "Amir" };
+const detail: CaseDetail = {
+  id: "c",
+  version: 1,
+  tracking_code: "C-14",
+  item_type: "earbuds",
+  status: "in_progress",
+  assigned_operator: sara,
+  trip: {
+    id: "t",
+    ended_at: at,
+    passenger: { id: "p", full_name: "Niloofar" },
+    vehicle: {
+      plate: "12",
+      model: "Peugeot",
+      color: "silver",
+      driver_name: "Ali",
+    },
+  },
+  messages: [
+    {
+      id: "m",
+      sender_type: "passenger",
+      content: "hello",
+      status: "complete",
+      created_at: at,
+    },
+  ],
+  notes: [{ author: amir, content: "called", created_at: at }],
+  events: [
+    {
+      event_type: "handed_off",
+      actor: amir,
+      to_operator: sara,
+      reason: null,
+      created_at: at,
+    },
+  ],
+};
+const newSession = (): Session => ({
+  token: "sample",
+  expires: 0,
+  user: { ...sara, username: "sara", role: "operator" },
+});
+
+function serve(details: () => CaseDetail | Promise<CaseDetail>, version = 1) {
+  const state = { version };
+  const fetch = vi.fn(async (path: string, _init?: RequestInit) =>
+    Response.json(
+      path.includes("/operators")
+        ? [sara, amir]
+        : path.includes("?")
+          ? [{ id: "c", version: state.version }]
+          : await details(),
+    ),
+  );
+  vi.stubGlobal("fetch", fetch);
+  return { fetch, state };
+}
+const detailCalls = (fetch: ReturnType<typeof serve>["fetch"]) =>
+  fetch.mock.calls.filter(([path]) => path.endsWith("/cases/c")).length;
+
+const read = (session: Session, view = firstView, open = "") =>
+  supportWorkflow.read(session, view, open);
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("shows a case of the server in the panel", async () => {
+  serve(() => detail);
+  const data = await read(newSession());
+  if (data.role !== "operator") throw new Error("wrong role");
+  expect(data.staff).toEqual([
+    { id: "a", name: "Sara" },
+    { id: "b", name: "Amir" },
+  ]);
+  const [found] = data.cases;
+  expect(found).toMatchObject({
+    code: "C-14",
+    passenger: "Niloofar",
+    owner: { id: "a", name: "Sara" },
+    notes: [{ author: "Amir", text: "called", at }],
+    vehicle: { name: "Peugeot silver", plate: "12", driver: "Ali" },
+  });
+  expect(found.history[0]).toMatchObject({
+    type: "handed_off",
+    actor: "Amir",
+    to: "Sara",
+  });
+});
+
+it("loads a case again only after it changed", async () => {
+  const { fetch, state } = serve(() => ({ ...detail, version: state.version }));
+  const session = newSession();
+  const first = await read(session);
+  const second = await read(session);
+  expect(detailCalls(fetch)).toBe(1);
+  expect(second.revision).toBeGreaterThan(first.revision);
+  state.version = 2;
+  await read(session);
+  expect(detailCalls(fetch)).toBe(2);
+});
+
+it("keeps loading a reply that is still being written", async () => {
+  const streaming = {
+    ...detail,
+    messages: [{ ...detail.messages[0], status: "streaming" as const }],
+  };
+  const { fetch } = serve(() => streaming);
+  const session = newSession();
+  await read(session);
+  await read(session);
+  expect(detailCalls(fetch)).toBe(2);
+});
+
+it("keeps the new operator when an older answer arrives last", async () => {
+  let release = (_: CaseDetail) => {};
+  const late = new Promise<CaseDetail>((resolve) => (release = resolve));
+  const answers = [late, { ...detail, version: 2, assigned_operator: amir }];
+  const { state } = serve(() => answers.shift()!);
+  const session = newSession();
+
+  const slow = read(session);
+  await vi.waitFor(() => expect(answers).toHaveLength(1));
+  state.version = 2;
+  const fast = await read(session);
+  release(detail);
+  const last = await slow;
+
+  expect(fast.cases[0].owner?.name).toBe("Amir");
+  expect(last.cases[0].owner?.name).toBe("Amir");
+  expect(last.revision).toBeGreaterThan(fast.revision);
+});
+
+it.each<[Action, string, object]>([
+  [
+    { type: "accept", ticket: "c", version: 1 },
+    "accept",
+    { client_action_id: "id" },
+  ],
+  [
+    { type: "handoff", ticket: "c", version: 1, to: "b" },
+    "hand-off",
+    { client_action_id: "id", to_operator_id: "b" },
+  ],
+  [
+    { type: "close", ticket: "c", version: 1, text: "lost" },
+    "close",
+    { client_action_id: "id", reason: "lost" },
+  ],
+  [
+    { type: "note", ticket: "c", version: 1, text: "hi" },
+    "notes",
+    { client_note_id: "id", content: "hi" },
+  ],
+  [
+    { type: "send", ticket: "c", version: 1, text: "hi" },
+    "replies",
+    { client_message_id: "id", content: "hi" },
+  ],
+])("sends $type with the ID of the click", async (action, path, body) => {
+  const { fetch } = serve(() => detail);
+  await supportWorkflow.execute(newSession(), action, "id");
+  const [url, init] = fetch.mock.calls[0];
+  expect(url).toBe(`/api/v1/support/cases/c/${path}`);
+  expect(init?.method).toBe("POST");
+  expect(JSON.parse(String(init?.body))).toEqual(body);
+});
+
+it("says why the server refused", async () => {
+  vi.stubGlobal("fetch", async () =>
+    Response.json(
+      { error: { code: "case_already_accepted" } },
+      { status: 409 },
+    ),
+  );
+  const action: Action = { type: "accept", ticket: "c", version: 1 };
+  await expect(
+    supportWorkflow.execute(newSession(), action, "id"),
+  ).rejects.toThrow("کارشناس دیگری");
+});
+
+it("refuses an action that has no server route yet", async () => {
+  const { fetch } = serve(() => detail);
+  const action: Action = { type: "summarize", ticket: "c", version: 1 };
+  await expect(
+    supportWorkflow.execute(newSession(), action, "id"),
+  ).rejects.toThrow("متصل نیست");
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("loads the details of many cases in small groups, once each", async () => {
+  const ids = Array.from({ length: 20 }, (_, i) => `c${i}`);
+  let open = 0;
+  let most = 0;
+  const loaded: string[] = [];
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (path.includes("/operators")) return Response.json([]);
+    if (path.includes("?"))
+      return Response.json(ids.map((id) => ({ id, version: 1 })));
+    const id = path.split("/").at(-1)!;
+    loaded.push(id);
+    most = Math.max(most, ++open);
+    await new Promise((resolve) => setTimeout(resolve));
+    open--;
+    return Response.json({ ...detail, id });
+  });
+  const session = newSession();
+  const [first] = await Promise.all([read(session), read(session)]);
+  expect(first.cases).toHaveLength(20);
+  expect(loaded.sort()).toEqual([...ids].sort());
+  expect(most).toBeLessThanOrEqual(6);
+});
+
+function serveMany(total: number) {
+  const lists: URLSearchParams[] = [];
+  const loaded: string[] = [];
+  const state = { total };
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (path.includes("/operators")) return Response.json([]);
+    const [url, query] = path.split("?");
+    if (!query) {
+      const id = url.split("/").at(-1)!;
+      loaded.push(id);
+      return Response.json({ ...detail, id });
+    }
+    const asked = new URLSearchParams(query);
+    lists.push(asked);
+    const offset = Number(asked.get("offset"));
+    return Response.json(
+      Array.from({ length: state.total }, (_, i) => ({
+        id: `c${i}`,
+        version: 1,
+      })).slice(offset, offset + Number(asked.get("limit"))),
+    );
+  });
+  return { lists, loaded, state };
+}
+const listOf = (data: Awaited<ReturnType<typeof read>>) =>
+  data.role === "operator" ? data.list : undefined;
+
+it("loads only the page on screen and the open case", async () => {
+  const { loaded } = serveMany(45);
+  const session = newSession();
+  const first = await read(session);
+  expect(listOf(first)).toMatchObject({ page: 1, more: true });
+  expect(loaded).toHaveLength(20);
+
+  const last = await read(session, { ...firstView, page: 3 }, "c0");
+  expect(listOf(last)).toMatchObject({
+    page: 3,
+    more: false,
+    ids: ["c40", "c41", "c42", "c43", "c44"],
+  });
+  expect(last.cases.map((c) => c.id)).toContain("c0");
+  expect(last.cases).toHaveLength(6);
+});
+
+it("goes back a page when the last one becomes empty", async () => {
+  const { state } = serveMany(21);
+  const session = newSession();
+  const view = { ...firstView, page: 2 };
+  expect(listOf(await read(session, view))?.ids).toEqual(["c20"]);
+  state.total = 20;
+  expect(listOf(await read(session, view))).toMatchObject({
+    page: 1,
+    more: false,
+  });
+});
+
+it.each<[Partial<CaseView>, Record<string, string | null>]>([
+  [{ queue: "mine" }, { list: "mine", tracking_code: null, item_type: null }],
+  [{ code: " ۱۷ " }, { list: null, tracking_code: "۱۷" }],
+  [{ kind: "bag" }, { list: "waiting", item_type: "bag" }],
+])("asks the server for the chosen cases: %o", async (view, expected) => {
+  const { lists } = serveMany(1);
+  await read(newSession(), { ...firstView, ...view });
+  for (const [name, value] of Object.entries(expected))
+    expect(lists[0].get(name)).toBe(value);
+});
