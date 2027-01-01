@@ -39,17 +39,17 @@ must guarantee. The owner of each module adds the API test and its output here.
 
 | Scenario | Already tested in the database | Through the API |
 |---|---|---|
-| 1. Access | Rights of every database role. PostgreSQL does not know which passenger is asking. | Support panel only: `test_passenger_can_neither_read_nor_change_anything` |
-| 2. Repeated message | The same ID is saved once, also when sent twice at the same moment | Not tested |
+| 1. Access | Rights of every database role. PostgreSQL does not know which passenger is asking. | Support panel: `test_passenger_can_neither_read_nor_change_anything`. Chat: `test_nobody_else_can_use_the_chat` |
+| 2. Repeated message | The same ID is saved once, also when sent twice at the same moment | `test_repeated_message_is_saved_once_and_reaches_the_model_once` |
 | 3. Two operators | The second operator waits, and then sees who was first | `test_two_operators_accept_at_once_and_only_one_may_answer` |
-| 4. Slow model | A late answer cannot replace an interrupted reply | Accepting only, without streaming: `test_accepting_stops_the_reply_of_the_assistant` |
+| 4. Slow model | A late answer cannot replace an interrupted reply | `test_reply_goes_on_until_an_operator_accepts` |
 | 5. Reservations at the same time | One of two transactions is refused | Not tested |
 | 6. Repeated cancellation | The second reservation stays active | Not tested |
 | Merging reports (p. 10) | All three codes, the old page, and two reserved items | Not tested |
 | Error during a delivery (p. 12) | An error undoes a whole transaction, shown with another change | Not tested |
 | Lost answer after a delivery (p. 12) | A repeated click adds one event | Not tested |
 | Late answer in the panel (p. 11) | Nothing | Backend only: `test_only_the_new_operator_may_answer_after_a_hand_off`. The browser test needs the frontend. |
-| Four chats at once | Overloaded workers stay within the planned connections, without a model | Not tested |
+| Four chats at once | Overloaded workers stay within the planned connections, without a model | `test_panel_works_while_four_chats_are_answered` |
 
 ## What the foundation tests cover
 
@@ -208,11 +208,13 @@ connection. For races start the second request before the first returns.
 
 Start C-16 through C-19 together. After the first chunk, open C-20 and save one note
 before the streams finish. Reopen and verify one note and no messages crossing cases.
-Timing and usage remain unmeasured until the server's offline model mode exists.
+Measured on 1 January 2027 on Linux, against a running server with `AI_MODE=mock`. All four chats sent a
+message at the same time. C-20 was opened and took a note after 1.67 s, while all four replies were still
+being written. The first of the two requests in each chat comes from the test data.
 
 | Chat | First chunk | Total | Requests | Input tokens | Output tokens |
 | --- | --- | --- | --- | --- | --- |
-| C-16 | — | — | — | — | — |
-| C-17 | — | — | — | — | — |
-| C-18 | — | — | — | — | — |
-| C-19 | — | — | — | — | — |
+| C-16 | 1001 ms | 4013 ms | 2 | 171 | 16 |
+| C-17 | 1001 ms | 4009 ms | 2 | 170 | 16 |
+| C-18 | 1004 ms | 4022 ms | 2 | 172 | 16 |
+| C-19 | 1002 ms | 4021 ms | 2 | 173 | 16 |

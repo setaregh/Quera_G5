@@ -109,6 +109,7 @@ run `uv run pytest -m "not db"` for the rest.
 - [Test results](RESULTS.md): what was tested, the real output, and what is not tested yet.
 - [Authentication](docs/authentication.md): login, logout and protected requests.
 - [Support panel](docs/support-panel.md): the API for operators, and live updates.
+- [Chat](docs/chat.md): the passenger's chat, the streamed replies and the AI model.
 - [Architecture](docs/architecture.md): the parts, and the path of a change.
 - [Decisions](docs/decisions/README.md): why it is built this way.
 - [Database](docs/database.md): tables, rules and how to use the models.

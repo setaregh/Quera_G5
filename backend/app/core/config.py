@@ -51,6 +51,13 @@ class DatabaseEncryption(StrEnum):
     VERIFY_FULL = "verify-full"
 
 
+class AssistantMode(StrEnum):
+    """Where the assistant's answers come from."""
+
+    MOCK = "mock"
+    LIVE = "live"
+
+
 class CommonSettings(BaseSettings):
     """The environment and how to reach the database. Holds no secrets."""
 
@@ -102,6 +109,20 @@ class WebSettings(CommonSettings):
     web_concurrency: int = Field(default=1, ge=1)
     # Across all servers together
     max_web_workers: int = Field(default=2, ge=1)
+
+    # The assistant. "mock" needs neither internet nor key.
+    ai_mode: AssistantMode = AssistantMode.MOCK
+    ai_base_url: str = Field(default="https://openrouter.ai/api/v1", pattern=r"^https?://")
+    ai_api_key: SecretStr = SecretStr("")
+    ai_model: str = ""
+
+    @model_validator(mode="after")
+    def require_model_when_live(self) -> Self:
+        if self.ai_mode is AssistantMode.LIVE and not (
+            self.ai_api_key.get_secret_value() and self.ai_model
+        ):
+            raise ValueError("AI_API_KEY and AI_MODEL are required when AI_MODE is live")
+        return self
 
     def database_url(self) -> URL:
         return self.url(WEB_ROLE, self.db_password)

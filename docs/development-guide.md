@@ -57,6 +57,10 @@ through the web application cannot reach those passwords.
 | `DB_SSL` | No | `disable` | `disable`, `require` or `verify-full`. Production refuses `disable`. Migrations and scripts use it too. |
 | `MAX_WEB_WORKERS` | No | `2` | See below |
 | `WEB_CONCURRENCY` | No | `1` | How many workers to start. Set it in the environment, not in `.env`. |
+| `AI_MODE` | No | `mock` | `mock` needs no internet or key. `live` needs the next three. |
+| `AI_BASE_URL` | No | OpenRouter | The address of any provider with the OpenAI chat API |
+| `AI_API_KEY` | If live | | |
+| `AI_MODEL` | If live | | The name of the model at that provider |
 
 ### Workers and connections
 

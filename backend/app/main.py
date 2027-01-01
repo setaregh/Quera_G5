@@ -16,6 +16,8 @@ from app.dependencies import Resources, provide
 from app.error_handlers import add_error_handlers
 from app.modules.auth.router import router as auth_router
 from app.modules.cases.router import router as cases_router
+from app.modules.chat.model import create_model
+from app.modules.chat.router import router as chat_router
 from app.modules.health.router import router as health_router
 from app.modules.items.router import router as items_router
 from app.modules.operator_requests.router import router as operator_requests_router
@@ -30,6 +32,7 @@ FEATURE_ROUTERS = (
     trips_router,
     reservations_router,
     cases_router,
+    chat_router,
     operator_requests_router,
     support_router,
 )
@@ -47,7 +50,7 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         background = BackgroundWork()
         try:
             await check_setup(database, settings)
-            provide(app, Resources(settings, database, background))
+            provide(app, Resources(settings, database, background, create_model(settings)))
             background.start(sweep_expired_runs(database.background_sessions), "sweep")
             yield
         finally:
