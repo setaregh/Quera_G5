@@ -26,9 +26,16 @@ it("stops or retries the reply without sending the passenger message again", () 
     />
   );
   const { rerender } = render(view("streaming"));
-  fireEvent.click(screen.getByText("توقف پاسخ"));
+  const box = screen.getByRole("textbox", { name: "ارسال پیام" });
+  expect(screen.queryByRole("button", { name: "ارسال پیام" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "توقف پاسخ" }));
+  expect(document.activeElement).toBe(box);
   rerender(view("interrupted"));
-  fireEvent.click(screen.getByText("تلاش دوباره"));
+  expect(screen.queryByRole("button", { name: "توقف پاسخ" })).toBeNull();
+  expect(screen.getByRole("button", { name: "ارسال پیام" })).toBeTruthy();
+  const answer = within(screen.getByRole("log"));
+  expect(answer.getByText("پاسخ ناقص ماند")).toBeTruthy();
+  fireEvent.click(answer.getByRole("button", { name: "تلاش دوباره" }));
   fireEvent.click(screen.getByText("درخواست کارشناس"));
   expect(run.mock.calls.map(([a]) => a.type)).toEqual([
     "stop",
@@ -73,6 +80,7 @@ import {
   type Workflow,
 } from "../shared/workflow";
 import { fakeCasePage } from "../features/operator/support/fakeCasePage";
+import { fakeChatServer } from "../features/trips/fakeChatServer";
 import { HttpError, type User } from "../shared/api";
 const operator: User = {
   id: "a",
@@ -135,23 +143,26 @@ afterEach(() => {
 });
 function auth(user: User) {
   const fetch = vi.fn(async (path: string) =>
-    path.endsWith("logout")
-      ? new Response(null, { status: 204 })
-      : Response.json(
-          path.endsWith("login")
-            ? { access_token: "sample", expires_in: 1800 }
-            : path.endsWith("me")
-              ? user
-              : [
-                  {
-                    id: "t",
-                    origin: "A",
-                    destination: "B",
-                    started_at: at,
-                    ended_at: at,
-                  },
-                ],
-        ),
+    path.includes("/cases?")
+      ? Response.json([])
+      : path.endsWith("logout")
+        ? new Response(null, { status: 204 })
+        : Response.json(
+            path.endsWith("login")
+              ? { access_token: "sample", expires_in: 1800 }
+              : path.endsWith("me")
+                ? user
+                : [
+                    {
+                      id: "t",
+                      origin: "A",
+                      destination: "B",
+                      started_at: at,
+                      ended_at: at,
+                      case_count: 0,
+                    },
+                  ],
+          ),
   );
   vi.stubGlobal("fetch", fetch);
   return fetch;
@@ -270,13 +281,13 @@ it("exposes the passenger report form as a named disclosure", async () => {
   render(<App />);
   signIn();
   const toggle = await screen.findByRole("button", {
-    name: "گزارش جاماندگی",
+    name: /A.*B/,
     expanded: false,
   });
   const panel = document.getElementById(toggle.getAttribute("aria-controls")!);
   expect(panel?.hidden).toBe(true);
   fireEvent.click(toggle);
-  expect(screen.getByRole("button", { name: "بستن فرم", expanded: true })).toBe(
+  expect(screen.getByRole("button", { name: /A.*B/, expanded: true })).toBe(
     toggle,
   );
   expect(panel?.hidden).toBe(false);
@@ -287,52 +298,50 @@ it("exposes the passenger report form as a named disclosure", async () => {
   expect(panel?.hidden).toBe(true);
 });
 
-it("opens a passenger case and escalates the acknowledged report", async () => {
-  const fetch = auth(passenger);
+it("reports a lost item, chats and asks for an operator", async () => {
+  const answer = auth(passenger);
+  const server = fakeChatServer();
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    const found = server.answer(path, init);
+    if (found) return found;
+    if (!path.endsWith("/trips")) return answer(path);
+    const [trip] = await (await answer(path)).json();
+    return Response.json([{ ...trip, case_count: server.countOf(trip.id) }]);
+  });
   render(<App />);
   signIn();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "گزارش جاماندگی" }),
-  );
-  const label = "ثبت گزارش و شروع گفتگو";
-  const form = screen.getByRole("form", { name: label });
+  fireEvent.click(await screen.findByRole("button", { name: /A.*B/ }));
+  const form = screen.getByRole("form", { name: "ثبت گزارش و شروع گفتگو" });
   fireEvent.change(within(form).getByRole("textbox"), {
     target: { value: "کیف آبی" },
   });
-  fetch.mockResolvedValueOnce(
-    Response.json(
-      {
-        id: "case-1",
-        tracking_code: "C-101",
-        item_type: "bag",
-        trip_id: "t",
-        status: "assistant",
-        created_at: at,
-      },
-      { status: 201 },
-    ),
-  );
   fireEvent.submit(form);
-  await screen.findByText("C-101");
-  expect(fetch).toHaveBeenCalledWith(
-    "/api/v1/cases",
-    expect.objectContaining({
-      method: "POST",
-      body: expect.stringContaining("client_message_id"),
-    }),
-  );
-  expect(screen.queryByRole("textbox")).toBeNull();
-  fetch.mockResolvedValueOnce(
-    Response.json({ id: "case-1", status: "waiting" }),
-  );
+  const heading = await screen.findByRole("heading", { name: /C-101/ });
+  await waitFor(() => expect(document.activeElement).toBe(heading));
+  const opened = within(screen.getByRole("article", { name: /C-101/ }));
+  await opened.findByText("Which color?");
+
+  const box = screen.getByRole("textbox", { name: "ارسال پیام" });
+  fireEvent.change(box, { target: { value: "رنگ آن آبی است" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await opened.findByText("رنگ آن آبی است");
+  expect((box as HTMLTextAreaElement).value).toBe("");
+
   fireEvent.click(screen.getByText("درخواست کارشناس"));
-  await screen.findByText("منتظر کارشناس");
-  expect(fetch).toHaveBeenCalledWith(
-    "/api/v1/cases/case-1/operator-request",
-    expect.objectContaining({
-      body: expect.stringContaining("client_action_id"),
-    }),
+  await opened.findByText("منتظر کارشناس");
+  server.change("case-1", {
+    status: "in_progress",
+    assigned_operator: { full_name: "Sara" },
+  });
+  await opened.findByText("Sara", {}, { timeout: 2000 });
+  fireEvent.click(screen.getByRole("button", { name: "بازگشت به فهرست" }));
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: /C-101/ }),
   );
+
+  cleanup();
+  render(<App />);
+  expect(await screen.findByRole("button", { name: /C-101/ })).toBeTruthy();
 });
 
 it("registers the selected vehicle, clears edited selections and replays a lost receipt", async () => {
@@ -409,7 +418,7 @@ it("uses bearer for passenger trips and logout, forgets the token on logout", as
   const fetch = auth(passenger);
   render(<App />);
   signIn();
-  await screen.findByText("گزارش جاماندگی");
+  await screen.findByRole("button", { name: /A.*B/ });
   expect(fetch).toHaveBeenCalledWith(
     "/api/v1/trips",
     expect.objectContaining({ headers: { Authorization: "Bearer sample" } }),
@@ -429,11 +438,11 @@ it("stays signed in after a reload until the token expires", async () => {
   auth(passenger);
   render(<App />);
   signIn();
-  await screen.findByText("گزارش جاماندگی");
+  await screen.findByRole("button", { name: /A.*B/ });
 
   cleanup();
   render(<App />);
-  expect(await screen.findByText("گزارش جاماندگی")).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /A.*B/ })).toBeTruthy();
 
   cleanup();
   vi.spyOn(Date, "now").mockReturnValue(Date.now() + 1800 * 1000);
@@ -643,7 +652,7 @@ it("signs in when the browser blocks storage", async () => {
   });
   render(<App />);
   signIn();
-  expect(await screen.findByText("گزارش جاماندگی")).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /A.*B/ })).toBeTruthy();
   blocked.mockRestore();
 });
 
@@ -658,4 +667,69 @@ it("shows a way back when the page cannot be drawn", () => {
     </ErrorBoundary>,
   );
   expect(screen.getByRole("button", { name: "بارگذاری دوباره" })).toBeTruthy();
+});
+
+it("shows no empty bubble for an answer without text", () => {
+  const answer = { id: "r", sender: "assistant" as const, content: "", at };
+  const view = (status: "interrupted" | "streaming") => (
+    <Chat
+      user={passenger}
+      run={vi.fn()}
+      ticket={{ ...ticket, messages: [{ ...answer, status }] }}
+    />
+  );
+  const { container, rerender } = render(view("streaming"));
+  expect(container.querySelector("li [dir=auto]")).toBeTruthy();
+  rerender(view("interrupted"));
+  expect(container.querySelector("li [dir=auto]")).toBeNull();
+  expect(container.querySelector("li")?.textContent).toContain("پاسخی نرسید");
+});
+
+it("removes an incomplete answer once it was tried again", () => {
+  const message = (
+    id: string,
+    sender: "passenger" | "assistant",
+    status: "complete" | "interrupted" | "failed" | "streaming" = "complete",
+  ) => ({ id, sender, status, content: `text ${id}`, at });
+  const view = (...messages: ReturnType<typeof message>[]) => (
+    <Chat user={passenger} run={vi.fn()} ticket={{ ...ticket, messages }} />
+  );
+  const question = message("1", "passenger");
+  const cut = message("2", "assistant", "interrupted");
+  const { rerender } = render(view(question, cut));
+  expect(screen.getByText("text 2")).toBeTruthy();
+
+  const failed = message("3", "assistant", "failed");
+  rerender(view(question, cut, failed, message("4", "assistant", "streaming")));
+  expect(screen.queryByText("text 2")).toBeNull();
+  expect(screen.queryByText("text 3")).toBeNull();
+  expect(screen.getByText("text 4")).toBeTruthy();
+
+  rerender(view(question, cut, message("5", "passenger")));
+  expect(screen.getByText("text 2")).toBeTruthy();
+});
+
+it("says that a report is saved when the assistant did not start", async () => {
+  const answer = auth(passenger);
+  const server = fakeChatServer();
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) =>
+    path.endsWith("/reply")
+      ? Response.json({ error: { code: "busy" } }, { status: 503 })
+      : (server.answer(path, init) ?? answer(path)),
+  );
+  render(<App />);
+  signIn();
+  fireEvent.click(await screen.findByRole("button", { name: /A.*B/ }));
+  const form = screen.getByRole("form", { name: "ثبت گزارش و شروع گفتگو" });
+  fireEvent.change(within(form).getByRole("textbox"), {
+    target: { value: "bag" },
+  });
+  fireEvent.submit(form);
+  await screen.findByRole("heading", { name: /C-101/ });
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "گزارش ثبت شد",
+  );
+  expect(
+    await screen.findByRole("button", { name: "تلاش دوباره" }),
+  ).toBeTruthy();
 });

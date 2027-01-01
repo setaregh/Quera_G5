@@ -4,11 +4,10 @@ import type { Session } from "../../shared/api";
 import type { Run, Workflow } from "../../shared/workflow";
 import { AppHeader } from "./AppHeader";
 import { MenuItem } from "./MenuItem";
-import { Chat } from "../../features/cases/Chat";
 import { Items } from "../../features/operator/inventory/Items";
 import { Support } from "../../features/operator/support/Support";
 import { Trips } from "../../features/trips/Trips";
-import { Button, InlineAlert } from "../../design-system";
+import { Button, InlineAlert, Spinner } from "../../design-system";
 import { useWorkspace } from "../hooks/useWorkspace";
 
 export function Workspace({
@@ -52,9 +51,7 @@ export function Workspace({
   useLayoutEffect(() => {
     if (previousView.current !== view) {
       const returnToQueue =
-        operatorSupport &&
-        view === "overview" &&
-        previousView.current.startsWith("case:");
+        view === "overview" && previousView.current.startsWith("case:");
       const heading = main.current?.querySelector<HTMLElement>(
         view.startsWith("case:") ? "[data-case-heading]" : "h1",
       );
@@ -64,7 +61,7 @@ export function Workspace({
       (row ?? heading)?.focus();
       previousView.current = view;
     }
-  }, [operatorSupport, view]);
+  }, [view]);
 
   useEffect(() => {
     if (saving || !actionFocus.current) return;
@@ -91,11 +88,13 @@ export function Workspace({
     }
     return execute(action);
   };
-  const activity = saving
-    ? "در حال ثبت تغییرات…"
-    : !operatorSupport && gateway && !data && !error
-      ? "در حال دریافت پرونده‌ها…"
-      : "";
+  const activity = saving ? (
+    "در حال ثبت تغییرات…"
+  ) : !operatorSupport && gateway && !data && !error ? (
+    <Spinner label="در حال دریافت" />
+  ) : (
+    ""
+  );
 
   const open = (id: string) => {
     openTicket(id);
@@ -103,11 +102,7 @@ export function Workspace({
   };
   return (
     <>
-      <AppHeader
-        name={user.full_name}
-        operator={user.role === "operator"}
-        onSignOut={onSignOut}
-      >
+      <AppHeader name={user.full_name} onSignOut={onSignOut}>
         {user.role === "operator" && (
           <nav
             className="flex gap-1 max-queue:order-last max-queue:w-full max-queue:*:flex-1"
@@ -129,7 +124,7 @@ export function Workspace({
         )}
       </AppHeader>
       <main
-        className={`mx-auto grid gap-5 ${user.role === "operator" ? "w-[min(86rem,calc(100%_-_clamp(2rem,6vw,5rem)))] content-start py-6" : "w-[min(1100px,92%)] py-8"}`}
+        className="mx-auto grid w-[min(86rem,calc(100%_-_clamp(2rem,6vw,5rem)))] content-start gap-5 py-6"
         id="main-content"
         ref={main}
         tabIndex={-1}
@@ -147,7 +142,7 @@ export function Workspace({
         )}
         <p
           role="status"
-          className={activity && !operatorSupport ? undefined : "sr-only"}
+          className={activity && inventory ? undefined : "sr-only"}
         >
           {activity}
         </p>
@@ -157,36 +152,21 @@ export function Workspace({
             <Button onClick={refresh}>تلاش دوباره</Button>
           </div>
         )}
-        {!operatorSupport && issue && <InlineAlert>{issue}</InlineAlert>}
+        {inventory && issue && <InlineAlert>{issue}</InlineAlert>}
         <fieldset disabled={saving} className="min-w-0">
           <legend className="sr-only">محتوای بخش جاری</legend>
           {user.role === "passenger" ? (
-            current ? (
-              <>
-                <Button
-                  variant="soft"
-                  className="mb-4"
-                  onClick={() => open("")}
-                >
-                  بازگشت به سفرها
-                </Button>
-                <Chat
-                  ticket={current}
-                  user={user}
-                  run={run}
-                  pageHeading
-                  receiptOnly={gateway?.missing?.includes("chat")}
-                />
-              </>
-            ) : (
-              <Trips
-                session={session}
-                data={data}
-                open={open}
-                run={run}
-                expire={expire}
-              />
-            )
+            <Trips
+              session={session}
+              data={data?.role === "passenger" ? data : undefined}
+              view={caseView}
+              changeView={setCaseView}
+              current={current}
+              actionError={issue}
+              open={open}
+              run={run}
+              expire={expire}
+            />
           ) : inventory ? (
             <Items
               lookup={gateway ? { token: session.token, expire } : undefined}

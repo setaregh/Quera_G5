@@ -8,6 +8,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 import httpx
 import pytest
@@ -18,7 +19,7 @@ from app.core.passwords import hash_password
 from app.db.engine import Database
 from app.dependencies import Resources, provide
 from app.main import create_app
-from app.modules.chat import reading, worker
+from app.modules.chat import limits, reading, worker
 from app.modules.chat.model import MockModel, ModelError, ModelMessage
 from tests.db.auth import PASSWORD, bearer, sign_in
 from tests.db.connections import eventually
@@ -293,6 +294,27 @@ async def test_reply_goes_on_until_an_operator_accepts(world: World) -> None:
     assert len(world.model.prompts) == 1
 
 
+async def test_new_messages_wait_for_the_operator_without_an_answer(world: World) -> None:
+    world.model.pause_after = 2
+    reply = (await world.passenger.send(world.case)).json()["reply"]["id"]
+    await world.until(reply, "What colour ")
+    await world.passenger.post(
+        f"/cases/{world.case}/operator-request", client_action_id=str(uuid.uuid4())
+    )
+
+    sent = await world.passenger.send(world.case, "It is navy blue")
+    assert (sent.status_code, sent.json()["reply"]) == (201, None)
+    assert (await world.saved(reply))[1] == "streaming"
+    world.model.go_on.set()
+    assert await world.end_of(reply) == ("".join(PIECES), "complete")
+
+    refused = await world.passenger.post(f"/cases/{world.case}/reply")
+    assert (refused.status_code, code(refused)) == (409, "waiting_for_operator")
+    assert len(world.model.prompts) == 1
+    seen = await world.sara.get(f"/support/cases/{world.case}")
+    assert seen.json()["messages"][-1]["content"] == "It is navy blue"
+
+
 async def test_passenger_stops_and_tries_again(world: World) -> None:
     world.model.pause_after = 2
     first = (await world.passenger.send(world.case)).json()
@@ -467,3 +489,64 @@ async def test_unusable_text_is_refused(world: World, content: str) -> None:
     answer = await world.passenger.send(world.case, content)
     assert (answer.status_code, code(answer)) == (422, "invalid_request")
     assert world.model.prompts == []
+
+
+async def test_cases_come_in_pages_and_per_trip(world: World) -> None:
+    trip = await world.records.trip(passenger_id=world.passenger.id)
+    for _ in range(5):
+        await world.records.case(trip_id=trip, status="assistant")
+
+    async def ids(query: str) -> list[str]:
+        answer = await world.passenger.get(f"/cases?{query}")
+        assert answer.status_code == 200, answer.text
+        return [case["id"] for case in answer.json()]
+
+    everything = await ids("")
+    assert len(everything) == 6
+    assert await ids("limit=4") == everything[:4]
+    assert await ids("limit=4&offset=4") == everything[4:]
+    of_trip = await ids(f"trip_id={trip}")
+    assert sorted(of_trip) == sorted(set(everything) - {str(world.case)})
+    assert await ids(f"trip_id={trip}&limit=4&offset=4") == of_trip[4:]
+    assert (await world.stranger.get(f"/cases?trip_id={trip}")).json() == []
+    for query in ("limit=0", "limit=101", "offset=-1", "trip_id=x"):
+        assert (await world.passenger.get(f"/cases?{query}")).status_code == 422
+
+
+async def test_assistant_answers_a_limited_number_of_messages(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(limits, "ANSWERS", 2)
+    other = await world.new_case()
+    first_id = uuid.uuid4()
+    first = await world.passenger.send(world.case, message_id=first_id)
+    assert (await world.passenger.send(other)).status_code == 201
+
+    refused = await world.passenger.send(world.case, "One more")
+    assert refused.status_code == 429
+    assert refused.json()["error"]["code"] == "too_many_answers"
+    assert refused.headers["retry-after"] == "60"
+    assert "One more" not in [content for _, content, _ in await world.chat()]
+
+    again = await world.passenger.send(world.case, message_id=first_id)
+    assert again.status_code == 201
+    assert again.json()["message"]["id"] == first.json()["message"]["id"]
+    with_operator = await world.records.case(
+        trip_id=await world.records.trip(passenger_id=world.passenger.id),
+        assigned_operator_id=world.sara.id,
+    )
+    assert (await world.passenger.send(with_operator)).status_code == 201
+
+    monkeypatch.setattr(limits, "WINDOW", timedelta(0))
+    assert (await world.passenger.send(world.case, "One more")).status_code == 201
+
+
+async def test_limit_of_one_passenger_does_not_stop_another(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(limits, "ANSWERS", 1)
+    assert (await world.passenger.send(world.case)).status_code == 201
+    assert (await world.passenger.send(world.case)).status_code == 429
+    strangers_trip = await world.records.trip(passenger_id=world.stranger.id)
+    strangers = await world.records.case(trip_id=strangers_trip, status="assistant")
+    assert (await world.stranger.send(strangers)).status_code == 201

@@ -1,5 +1,5 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
-import { ArrowLeft, MapPin } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { MessagesSquare } from "lucide-react";
 import {
   errorText,
   HttpError,
@@ -7,100 +7,42 @@ import {
   type Session,
   type Trip,
 } from "../../shared/api";
-import {
-  states,
-  time,
-  types,
-  type Kind,
-  type Run,
-  type Snapshot,
-  type Ticket,
-} from "../../shared/workflow";
-import { Composer } from "../cases/Composer";
-import { Button, Card, Field, InlineAlert, Select } from "../../design-system";
-import { Options } from "../../shared/components/Options";
-
-function TripCard({
-  trip,
-  cases,
-  openCase,
-  toggleReport,
-  children,
-}: {
-  trip: Trip;
-  cases?: Ticket[];
-  openCase: (id: string) => void;
-  toggleReport: () => void;
-  children: ReactNode;
-}) {
-  const reportId = useId();
-  const headingId = useId();
-  const expanded = Boolean(children);
-  return (
-    <Card aria-labelledby={headingId}>
-      <div className="flex flex-wrap items-center gap-3 justify-between">
-        <div>
-          <h2
-            className="flex flex-wrap items-center gap-3 text-section font-bold"
-            id={headingId}
-          >
-            <MapPin className="text-primary" aria-hidden="true" />
-            {trip.origin}
-            <ArrowLeft className="text-primary" size={18} aria-hidden="true" />
-            <span className="sr-only">به</span>
-            {trip.destination}
-          </h2>
-          <small className="text-muted">
-            <time dateTime={trip.started_at}>{time(trip.started_at)}</time> تا{" "}
-            <time dateTime={trip.ended_at}>{time(trip.ended_at)}</time>
-          </small>
-        </div>
-        <Button
-          variant="soft"
-          onClick={toggleReport}
-          aria-expanded={expanded}
-          aria-controls={reportId}
-          aria-describedby={headingId}
-        >
-          {expanded ? "بستن فرم" : "گزارش جاماندگی"}
-        </Button>
-      </div>
-      {cases?.map((ticket) => (
-        <Button
-          key={ticket.id}
-          variant="soft"
-          className="mt-3"
-          onClick={() => openCase(ticket.id)}
-        >
-          <bdi>{ticket.code}</bdi> · {types[ticket.kind]} ·{" "}
-          {states[ticket.status]}
-        </Button>
-      ))}
-      <div id={reportId} hidden={!expanded}>
-        {children}
-      </div>
-    </Card>
-  );
-}
+import type { CaseView, Run, Snapshot, Ticket } from "../../shared/workflow";
+import { EmptyState, InlineAlert, SplitView } from "../../design-system";
+import { Chat } from "../cases/Chat";
+import { PassengerList, type PassengerTab } from "./PassengerList";
+import { ReportForm } from "./ReportForm";
 
 export function Trips({
   session,
   data,
+  view,
+  changeView,
+  current,
+  actionError,
   open,
   run,
   expire,
 }: {
   session: Session;
-  data?: Snapshot;
+  data?: Extract<Snapshot, { role: "passenger" }>;
+  view: CaseView;
+  changeView: (view: CaseView) => void;
+  current?: Ticket;
+  actionError: string;
   open: (id: string) => void;
   run: Run;
   expire: () => void;
 }) {
+  const { user } = session;
   const [trips, set] = useState<Trip[]>();
   const [error, fail] = useState("");
   const [attempt, retry] = useState(0);
+  const [tab, changeTab] = useState<PassengerTab>("cases");
   const [reportTripId, setReportTripId] = useState("");
-  const [kind, setKind] = useState<Kind>("earbuds");
+  const [lastOpened, setLastOpened] = useState("");
+  const reportId = useId();
+  const closedReport = useRef("");
   useEffect(() => {
     let active = true;
     fail("");
@@ -118,63 +60,108 @@ export function Trips({
       active = false;
     };
   }, [attempt, session, expire]);
+  if (current && current.id !== lastOpened) setLastOpened(current.id);
+  const reportTrip = current
+    ? undefined
+    : trips?.find((trip) => trip.id === reportTripId);
+
+  useLayoutEffect(() => {
+    if (reportTripId || !closedReport.current) return;
+    document
+      .querySelector<HTMLElement>(`[data-report="${closedReport.current}"]`)
+      ?.focus();
+    closedReport.current = "";
+  }, [reportTripId]);
+
+  function openCase(id: string) {
+    setReportTripId("");
+    open(id);
+  }
+  function openReport(tripId: string) {
+    open("");
+    setReportTripId(tripId);
+  }
+  function closeReport() {
+    closedReport.current = reportTripId;
+    open("");
+    setReportTripId("");
+  }
+  function showNewCase() {
+    setReportTripId("");
+    changeTab("cases");
+    changeView({ ...view, page: 1 });
+    retry((n) => n + 1);
+  }
+
   return (
-    <section className="grid gap-4">
-      <h1 className="text-page font-bold" tabIndex={-1}>
-        سفرهای من
-      </h1>
-      <p
-        role="status"
-        className={error || trips?.length ? "sr-only" : undefined}
+    <SplitView
+      showDetail={Boolean(current || reportTrip)}
+      list={
+        <PassengerList
+          session={session}
+          expire={expire}
+          trips={trips}
+          cases={data?.cases}
+          list={data?.list}
+          error={error}
+          retry={() => retry((n) => n + 1)}
+          tab={tab}
+          changeTab={changeTab}
+          view={view}
+          changeView={changeView}
+          selected={current?.id ?? ""}
+          returnTo={lastOpened}
+          openCase={openCase}
+          reportTripId={reportTrip?.id ?? ""}
+          reportId={reportId}
+          openReport={openReport}
+          closeReport={closeReport}
+        />
+      }
+    >
+      {actionError && <InlineAlert>{actionError}</InlineAlert>}
+      <div
+        id={reportId}
+        className="panes:min-h-0 panes:flex-1"
+        hidden={!reportTrip}
       >
-        {!error &&
-          (!trips
-            ? "در حال دریافت سفرها…"
-            : !trips.length
-              ? "هنوز سفری ثبت نشده است."
-              : "")}
-      </p>
-      {error ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <InlineAlert>{error}</InlineAlert>
-          <Button onClick={() => retry(attempt + 1)}>تلاش دوباره</Button>
+        {reportTrip && (
+          <ReportForm
+            key={reportTrip.id}
+            trip={reportTrip}
+            userId={user.id}
+            disabled={!data}
+            run={run}
+            close={closeReport}
+            onSaved={showNewCase}
+          />
+        )}
+      </div>
+      {current && (
+        <div className="panes:min-h-0 panes:flex-1">
+          <Chat
+            key={current.id}
+            ticket={current}
+            user={user}
+            run={run}
+            docked
+            back={() => open("")}
+          />
         </div>
-      ) : (
-        trips?.map((trip) => (
-          <TripCard
-            key={trip.id}
-            trip={trip}
-            cases={data?.cases.filter((ticket) => ticket.trip === trip.id)}
-            openCase={open}
-            toggleReport={() =>
-              setReportTripId((selected) =>
-                selected === trip.id ? "" : trip.id,
-              )
-            }
-          >
-            {reportTripId === trip.id && (
-              <div className="grid gap-3 mt-5">
-                <Field label="نوع وسیله">
-                  <Select
-                    value={kind}
-                    onChange={(e) => setKind(e.target.value as Kind)}
-                  >
-                    <Options />
-                  </Select>
-                </Field>
-                <Composer
-                  scope={[session.user.id, trip.id, kind].join(":")}
-                  label="ثبت گزارش و شروع گفتگو"
-                  disabled={!data}
-                  submit={(text) =>
-                    run({ type: "open", trip: trip.id, kind, text })
-                  }
-                />
-              </div>
-            )}
-          </TripCard>
-        ))
       )}
-    </section>
+      {!current && !reportTrip && (
+        <EmptyState
+          Icon={MessagesSquare}
+          title="چیزی در ماشین جا گذاشته‌اید؟"
+          className="flex-1 place-content-center rounded-panel border border-line bg-surface"
+        >
+          <p>
+            {data?.cases.length
+              ? "یکی از پرونده‌ها را باز کنید، یا از «سفرهای من» گزارش جدید ثبت کنید."
+              : "سفری را که وسیله در آن جا مانده از فهرست انتخاب کنید."}
+          </p>
+        </EmptyState>
+      )}
+    </SplitView>
   );
 }

@@ -13,12 +13,11 @@ from app.db.enums import CaseStatus, MessageStatus, RunEndReason, RunStatus, Sen
 from app.db.leases import RunOwner, end_run, start_run
 from app.db.locks import lock_case, lock_model_run
 from app.models import Case, Message, ModelRun, Trip
+from app.modules.chat.limits import check_answer_limit
 from app.modules.chat.model import ModelMessage
 from app.modules.chat.prompt import build_prompt
 from app.modules.chat.schemas import NewMessage
 
-# An operator who was asked for may take a while, so the assistant goes on until one accepts.
-ASSISTANT_ANSWERS = (CaseStatus.ASSISTANT, CaseStatus.WAITING)
 LIVE = (MessageStatus.STREAMING, MessageStatus.COMPLETE)
 
 
@@ -39,15 +38,27 @@ class Sent:
     job: ReplyJob | None
 
 
-async def list_cases(session: AsyncSession, passenger_id: uuid.UUID) -> Sequence[Case]:
+async def list_cases(
+    session: AsyncSession,
+    passenger_id: uuid.UUID,
+    *,
+    trip_id: uuid.UUID | None,
+    limit: int,
+    offset: int,
+) -> Sequence[Case]:
+    query = (
+        select(Case)
+        .join(Case.trip)
+        .where(Trip.passenger_id == passenger_id)
+        .options(joinedload(Case.assigned_operator))
+        .order_by(Case.created_at.desc(), Case.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    if trip_id is not None:
+        query = query.where(Case.trip_id == trip_id)
     async with session.begin():
-        cases = await session.scalars(
-            select(Case)
-            .join(Case.trip)
-            .where(Trip.passenger_id == passenger_id)
-            .options(joinedload(Case.assigned_operator))
-            .order_by(Case.created_at.desc(), Case.id.desc())
-        )
+        cases = await session.scalars(query)
         return cases.all()
 
 
@@ -94,9 +105,9 @@ async def send_message(
         )
         session.add(message)
         await session.flush()
-        if case.status not in ASSISTANT_ANSWERS:
+        if case.status is not CaseStatus.ASSISTANT:
             return Sent(message, None, None)
-        return await _start_reply(session, case, message)
+        return await _start_reply(session, case, message, passenger_id)
 
 
 async def request_reply(session: AsyncSession, case_id: uuid.UUID, passenger_id: uuid.UUID) -> Sent:
@@ -108,7 +119,7 @@ async def request_reply(session: AsyncSession, case_id: uuid.UUID, passenger_id:
         case = await _lock_own_case(session, case_id, passenger_id)
         if case.status is CaseStatus.CLOSED:
             raise _case_closed()
-        if case.status not in ASSISTANT_ANSWERS:
+        if case.status is CaseStatus.IN_PROGRESS:
             raise ConflictError("operator_responsible", "An operator answers in this case now.")
         question = await session.scalar(
             select(Message)
@@ -121,7 +132,9 @@ async def request_reply(session: AsyncSession, case_id: uuid.UUID, passenger_id:
         reply = await _newest_reply(session, question)
         if reply is not None and reply.status in LIVE:
             return Sent(question, reply, None)
-        return await _start_reply(session, case, question)
+        if case.status is CaseStatus.WAITING:
+            raise ConflictError("waiting_for_operator", "The passenger has asked for an operator.")
+        return await _start_reply(session, case, question, passenger_id)
 
 
 async def stop_reply(session: AsyncSession, case_id: uuid.UUID, passenger_id: uuid.UUID) -> Case:
@@ -153,7 +166,10 @@ async def check_reply(
         raise NotFoundError("reply_not_found", "There is no such reply.")
 
 
-async def _start_reply(session: AsyncSession, case: Case, question: Message) -> Sent:
+async def _start_reply(
+    session: AsyncSession, case: Case, question: Message, passenger_id: uuid.UUID
+) -> Sent:
+    await check_answer_limit(session, passenger_id)
     await _end_running_replies(session, case.id, RunEndReason.REPLACED_BY_RETRY)
     chat = await session.scalars(
         select(Message).where(Message.case_id == case.id).order_by(Message.seq)

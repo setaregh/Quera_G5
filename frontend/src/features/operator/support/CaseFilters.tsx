@@ -1,4 +1,4 @@
-import { Button, FilterBar, Select } from "../../../design-system";
+import { FilterBar, SegmentedControl, Select } from "../../../design-system";
 import { Options } from "../../../shared/components/Options";
 import type { CaseView, Queue } from "../../../shared/workflow";
 import { CaseSearch } from "./CaseSearch";
@@ -18,24 +18,12 @@ export function CaseFilters({
 }) {
   return (
     <>
-      <div
-        className="flex gap-1.5 rounded-control bg-neutral-bg p-1"
-        role="group"
-        aria-label="صف پرونده"
-      >
-        {queues.map(({ value, label }) => (
-          <Button
-            key={value}
-            variant="quiet"
-            size="compact"
-            className="flex-1 px-1.5! whitespace-nowrap"
-            aria-pressed={view.queue === value}
-            onClick={() => change({ queue: value })}
-          >
-            {label}
-          </Button>
-        ))}
-      </div>
+      <SegmentedControl
+        label="صف پرونده"
+        options={queues}
+        value={view.queue}
+        change={(queue) => change({ queue })}
+      />
       <FilterBar label="جست‌وجو در پرونده‌ها">
         <CaseSearch value={view.code} change={(code) => change({ code })} />
         <Select

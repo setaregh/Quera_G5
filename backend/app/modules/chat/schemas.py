@@ -36,7 +36,7 @@ class MessageResponse(ResponseSchema):
 class SentMessageResponse(ResponseSchema):
     message: MessageResponse
     reply: MessageResponse | None = Field(
-        description="The assistant's newest answer to it. Empty once an operator is responsible."
+        description="The assistant's newest answer to it. Empty after asking for an operator."
     )
 
 

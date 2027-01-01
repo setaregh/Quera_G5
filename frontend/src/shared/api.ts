@@ -10,6 +10,7 @@ export type Trip = {
   destination: string;
   started_at: string;
   ended_at: string;
+  case_count: number;
 };
 export class HttpError extends Error {
   constructor(
@@ -34,6 +35,10 @@ export class HttpError extends Error {
       operator_not_found: "این همکار در دسترس نیست.",
       case_not_assigned: "این پرونده دست شما نیست.",
       case_not_found: "این پرونده پیدا نشد.",
+      too_many_answers:
+        "پیام‌های زیادی فرستاده‌اید. یک دقیقه صبر کنید. متن شما محفوظ است.",
+      waiting_for_operator: "منتظر پذیرش کارشناس هستید.",
+      operator_responsible: "کارشناس به این پرونده پاسخ می‌دهد.",
       duplicate_request: "این درخواست قبلاً ثبت شده است.",
       not_connected: "این بخش هنوز به سرور متصل نیست.",
     };
@@ -84,8 +89,16 @@ export async function request<T>(
   path: string,
   token?: string,
   body?: object,
+  method?: "POST",
 ): Promise<T> {
-  return (await send(path, token, body)).json();
+  return (await send(path, token, body, method)).json();
+}
+export async function requestPage<T>(path: string, token: string) {
+  const response = await send(path, token);
+  return {
+    rows: (await response.json()) as T[],
+    total: Number(response.headers.get("X-Total-Count")),
+  };
 }
 export const logout = (token: string) =>
   send("auth/logout", token, undefined, "POST");

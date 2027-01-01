@@ -48,24 +48,28 @@ export function useWorkspace({
     [expire],
   );
   const refresh = useCallback(() => {
-    if (gateway)
-      gateway
-        .read(session, caseView, openCase.current)
-        .then(acceptSnapshot)
-        .catch(handleReadError);
+    if (!gateway) return;
+    const requestedCase = openCase.current;
+    gateway
+      .read(session, caseView, requestedCase)
+      .then(acceptSnapshot)
+      .catch((error) => {
+        if (
+          requestedCase === openCase.current ||
+          (error instanceof HttpError && error.status === 401)
+        )
+          handleReadError(error);
+      });
   }, [gateway, session, caseView, acceptSnapshot, handleReadError]);
   useEffect(() => {
     alive.current = true;
     refresh();
-    const timer =
-      gateway && user.role === "operator"
-        ? setInterval(refresh, 1000)
-        : undefined;
+    const timer = gateway ? setInterval(refresh, 1000) : undefined;
     return () => {
       alive.current = false;
       clearInterval(timer);
     };
-  }, [gateway, refresh, user.role]);
+  }, [gateway, refresh]);
   const currentTicket = snapshot?.cases.find((c) => c.id === selectedTicket);
   const stream =
     currentTicket?.status === "assistant" || currentTicket?.status === "waiting"
@@ -75,12 +79,25 @@ export function useWorkspace({
     if (!stream || !gateway?.stream) return;
     const controller = new AbortController();
     gateway
-      .stream(session, stream, controller.signal, acceptSnapshot)
+      .stream(
+        session,
+        selectedTicket,
+        stream,
+        controller.signal,
+        acceptSnapshot,
+      )
       .catch((e) => {
         if (!controller.signal.aborted) handleReadError(e);
       });
     return () => controller.abort();
-  }, [gateway, stream, session, acceptSnapshot, handleReadError]);
+  }, [
+    gateway,
+    selectedTicket,
+    stream,
+    session,
+    acceptSnapshot,
+    handleReadError,
+  ]);
   const run: Run = async (action) => {
     if (!gateway || lock.current) return false;
     lock.current = true;
@@ -94,6 +111,15 @@ export function useWorkspace({
       pending.delete(key);
       if (result.reportCode) setReportCode(result.reportCode);
       if (result.ticket) selectTicket(result.ticket);
+      if (
+        result.replyError instanceof HttpError &&
+        result.replyError.status === 401
+      )
+        expire();
+      else if (result.replyError)
+        setActionError(
+          "گزارش ثبت شد. دریافت پاسخ دستیار را دوباره امتحان کنید.",
+        );
       return true;
     } catch (e) {
       if (e instanceof HttpError && e.status < 500 && e.status !== 401)
@@ -116,6 +142,7 @@ export function useWorkspace({
   function openTicket(id: string) {
     selectTicket(id);
     setActionError("");
+    if (id) refresh();
   }
 
   return {

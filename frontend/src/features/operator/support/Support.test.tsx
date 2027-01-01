@@ -315,14 +315,15 @@ it("shows long lists in pages and starts again on another list", () => {
   const button = (name: string) =>
     screen.getByRole<HTMLButtonElement>("button", { name });
   expect(rows()).toHaveLength(20);
-  expect(screen.getByText("۱ تا ۲۰")).toBeTruthy();
+  expect(screen.getByText("۴۵ پرونده")).toBeTruthy();
   expect(button("قبلی").disabled).toBe(true);
 
   fireEvent.click(button("بعدی"));
-  expect(screen.getByText("۲۱ تا ۴۰")).toBeTruthy();
+  expect(screen.getByText("صفحهٔ ۲")).toBeTruthy();
   fireEvent.click(button("بعدی"));
   expect(rows()).toHaveLength(5);
-  expect(screen.getByText("۴۱ تا ۴۵")).toBeTruthy();
+  expect(screen.getByText("صفحهٔ ۳")).toBeTruthy();
+  expect(screen.getByText("۴۵ پرونده")).toBeTruthy();
   expect(button("بعدی").disabled).toBe(true);
 
   fireEvent.click(button("پرونده‌های من"));

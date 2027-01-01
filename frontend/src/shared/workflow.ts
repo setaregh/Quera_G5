@@ -46,8 +46,10 @@ export type Ticket = {
   trip: string;
   kind: Kind;
   status: keyof typeof states;
-  owner?: Staff;
+  owner?: { name: string; id?: string };
   messages: Message[];
+  loading?: boolean;
+  created?: string;
   version: number;
 };
 export type StaffCase = Ticket & {
@@ -98,6 +100,7 @@ export type CasePage = {
   page: number;
   ids: string[];
   more: boolean;
+  total: number;
 };
 export const CASES_PER_PAGE = 20;
 export const firstView: CaseView = {
@@ -115,7 +118,7 @@ export type Snapshot = { revision: number } & (
       items: Item[];
       staff: Staff[];
     }
-  | { role: "passenger"; cases: Ticket[] }
+  | { role: "passenger"; cases: Ticket[]; list?: Omit<CasePage, "total"> }
 );
 export type Action =
   | { type: "open"; trip: string; kind: Kind; text: string }
@@ -138,7 +141,7 @@ export type Action =
   | { type: "merge"; item: string; other: string; version: number };
 export type Run = (action: Action) => Promise<boolean>;
 
-export type Section = "items" | "summaries" | "chat";
+export type Section = "items" | "summaries";
 export interface Workflow {
   missing?: Section[];
   read(session: Session, view: CaseView, open: string): Promise<Snapshot>;
@@ -146,9 +149,10 @@ export interface Workflow {
     session: Session,
     action: Action,
     id: string,
-  ): Promise<{ ticket?: string; reportCode?: string }>;
+  ): Promise<{ ticket?: string; reportCode?: string; replyError?: unknown }>;
   stream?(
     session: Session,
+    ticket: string,
     message: string,
     signal: AbortSignal,
     onSnapshot: (data: Snapshot) => void,
