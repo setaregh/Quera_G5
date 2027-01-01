@@ -135,8 +135,10 @@ with /api on the same HTTPS origin. The JWT stays in sessionStorage until logout
 expiry or closing the tab. Account-specific drafts stay in memory, and reloading clears them. Times are displayed in Tehran time.
 
 Login, logout, identity, passenger trips and the operator's support panel use the FastAPI routes.
-The passenger's chat, found items and summaries still require a [workflow adapter](frontend/agent.md).
-Until connected, their writes are disabled and an unavailable-service notice is shown. No model key belongs in the browser.
+Passengers can reopen a case from its trip, follow the assistant's reply, stop or retry it
+and ask for an operator. Operators can look up vehicles and register driver reports.
+Inventory reads, matching and summaries are [pending](frontend/agent.md). Use the server's
+default `AI_MODE=mock` for local testing. Keep provider credentials on the server.
 See [browser checks](RESULTS.md#browser-checks) for tests and outstanding integration work.
 
 ### Delivery path
