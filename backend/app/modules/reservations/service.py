@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ConflictError, ForbiddenError, NotFoundError
 from app.db.enums import CaseStatus, CloseOutcome, EventType, ReservationStatus
-from app.db.history import record_event
+from app.db.history import find_event, record_event, require_same_request
 from app.db.locks import lock_case, lock_items, lock_reservation
 from app.db.rules import broken_rule
 from app.models import Case, CaseEvent, Reservation
@@ -18,6 +18,10 @@ from app.modules.reservations.schemas import (
     ReserveRequest,
 )
 
+RESERVED_MESSAGE = "یک وسیلۀ پیداشده برای پروندۀ شما رزرو شد."
+CANCELLED_MESSAGE = "رزرو وسیله برای پروندۀ شما لغو شد."
+DELIVERED_MESSAGE = "وسیلۀ شما تحویل داده شد و پرونده بسته شد."
+
 
 async def reserve(
     session: AsyncSession, case_id: uuid.UUID, operator: UserResponse, request: ReserveRequest
@@ -25,6 +29,17 @@ async def reserve(
     try:
         async with session.begin():
             case = await lock_case(session, case_id)
+            done = await _find_reservation(
+                session, operator.id, request.client_action_id, EventType.RESERVED
+            )
+            if done is not None:
+                require_same_request(
+                    done.case_id == case.id
+                    and done.item_id == request.item_id
+                    and done.reserve_reason == request.reserve_reason
+                )
+                return ReservationResponse.model_validate(done)
+
             _check_operator_case(case, operator)
             item = (await lock_items(session, request.item_id))[0]
             if item.is_merged:
@@ -55,7 +70,7 @@ async def reserve(
                     reservation_id=reservation.id,
                     reason=request.reserve_reason,
                 ),
-                tell_passenger="A found item has been reserved for your case.",
+                tell_passenger=RESERVED_MESSAGE,
             )
             response = ReservationResponse.model_validate(reservation)
     except IntegrityError as error:
@@ -74,6 +89,17 @@ async def cancel(
 ) -> ReservationResponse:
     async with session.begin():
         case = await lock_case(session, case_id)
+        done = await _find_reservation(
+            session, operator.id, request.client_action_id, EventType.RESERVATION_CANCELLED
+        )
+        if done is not None:
+            require_same_request(
+                done.case_id == case.id
+                and done.id == reservation_id
+                and done.cancel_reason == request.reason
+            )
+            return ReservationResponse.model_validate(done)
+
         _check_operator(case, operator)
         reservation = await session.scalar(
             select(Reservation).where(
@@ -108,7 +134,7 @@ async def cancel(
                 reservation_id=reservation.id,
                 reason=request.reason,
             ),
-            tell_passenger="The item reservation for your case was cancelled.",
+            tell_passenger=CANCELLED_MESSAGE,
         )
         await session.refresh(reservation)
         response = ReservationResponse.model_validate(reservation)
@@ -124,6 +150,13 @@ async def deliver(
 ) -> ReservationResponse:
     async with session.begin():
         case = await lock_case(session, case_id)
+        done = await _find_reservation(
+            session, operator.id, request.client_action_id, EventType.DELIVERED
+        )
+        if done is not None:
+            require_same_request(done.case_id == case.id and done.id == reservation_id)
+            return ReservationResponse.model_validate(done)
+
         _check_operator_case(case, operator)
         reservation = await session.scalar(
             select(Reservation).where(
@@ -160,7 +193,7 @@ async def deliver(
                 client_action_id=request.client_action_id,
                 reservation_id=reservation.id,
             ),
-            tell_passenger="Your found item has been delivered.",
+            tell_passenger=DELIVERED_MESSAGE,
         )
         await record_event(
             session,
@@ -175,6 +208,13 @@ async def deliver(
         await session.refresh(reservation)
         response = ReservationResponse.model_validate(reservation)
     return response
+
+
+async def _find_reservation(
+    session: AsyncSession, operator_id: uuid.UUID, action_id: uuid.UUID, event_type: EventType
+) -> Reservation | None:
+    event = await find_event(session, operator_id, action_id, event_type)
+    return None if event is None else await session.get(Reservation, event.reservation_id)
 
 
 def _check_operator_case(case: Case, operator: UserResponse) -> None:

@@ -19,10 +19,11 @@ from app.db.enums import (
     SenderType,
     UserRole,
 )
-from app.db.history import record_event
+from app.db.history import find_event, record_event, require_same_request
 from app.db.leases import end_run
 from app.db.locks import lock_case, lock_items, lock_model_run, lock_reservation
 from app.models import Case, CaseEvent, InternalNote, Message, ModelRun, Reservation, Trip, User
+from app.modules.reservations.service import CANCELLED_MESSAGE
 from app.modules.support.schemas import (
     AcceptCase,
     CaseList,
@@ -33,7 +34,6 @@ from app.modules.support.schemas import (
 )
 
 ACCEPTED_MESSAGE = "کارشناس پروندۀ شما را پذیرفت."
-CANCELLED_MESSAGE = "رزرو وسیله برای پروندۀ شما لغو شد."
 CLOSED_MESSAGE = "پروندۀ شما بدون تحویل وسیله بسته شد."
 
 _SUMMARY: tuple[ORMOption, ...] = (
@@ -90,9 +90,9 @@ async def accept_case(
 ) -> Case:
     async with session.begin():
         case = await lock_case(session, case_id)
-        done = await _find_event(session, operator_id, action.client_action_id, EventType.ACCEPTED)
+        done = await find_event(session, operator_id, action.client_action_id, EventType.ACCEPTED)
         if done is not None:
-            _require_same_request(done.case_id == case.id)
+            require_same_request(done.case_id == case.id)
             return await _load_detail(session, case.id)
 
         if case.status is CaseStatus.IN_PROGRESS:
@@ -120,11 +120,9 @@ async def hand_off_case(
 ) -> Case:
     async with session.begin():
         case = await lock_case(session, case_id)
-        done = await _find_event(
-            session, operator_id, action.client_action_id, EventType.HANDED_OFF
-        )
+        done = await find_event(session, operator_id, action.client_action_id, EventType.HANDED_OFF)
         if done is not None:
-            _require_same_request(
+            require_same_request(
                 done.case_id == case.id and done.to_operator_id == action.to_operator_id
             )
             return await _load_detail(session, case.id)
@@ -156,9 +154,9 @@ async def close_case(
 ) -> Case:
     async with session.begin():
         case = await lock_case(session, case_id)
-        done = await _find_event(session, operator_id, action.client_action_id, EventType.CLOSED)
+        done = await find_event(session, operator_id, action.client_action_id, EventType.CLOSED)
         if done is not None:
-            _require_same_request(done.case_id == case.id and done.reason == action.reason)
+            require_same_request(done.case_id == case.id and done.reason == action.reason)
             return await _load_detail(session, case.id)
 
         _require_responsible(case, operator_id)
@@ -191,7 +189,7 @@ async def add_note(
             .options(joinedload(InternalNote.author))
         )
         if saved is not None:
-            _require_same_request(saved.case_id == case.id and saved.content == note.content)
+            require_same_request(saved.case_id == case.id and saved.content == note.content)
             return saved
 
         if case.status is CaseStatus.CLOSED:
@@ -223,7 +221,7 @@ async def send_reply(
             .options(joinedload(Message.sender))
         )
         if saved is not None:
-            _require_same_request(saved.case_id == case.id and saved.content == reply.content)
+            require_same_request(saved.case_id == case.id and saved.content == reply.content)
             return saved
 
         _require_responsible(case, operator_id)
@@ -277,19 +275,6 @@ async def _load_detail(session: AsyncSession, case_id: uuid.UUID) -> Case:
     return case
 
 
-async def _find_event(
-    session: AsyncSession, actor_id: uuid.UUID, action_id: uuid.UUID, event_type: EventType
-) -> CaseEvent | None:
-    event: CaseEvent | None = await session.scalar(
-        select(CaseEvent).where(
-            CaseEvent.actor_id == actor_id,
-            CaseEvent.client_action_id == action_id,
-            CaseEvent.event_type == event_type,
-        )
-    )
-    return event
-
-
 async def _stop_assistant(session: AsyncSession, case_id: uuid.UUID) -> None:
     running = await session.scalars(
         select(ModelRun.id)
@@ -335,11 +320,6 @@ def _require_responsible(case: Case, operator_id: uuid.UUID) -> None:
         raise _case_closed()
     if case.assigned_operator_id != operator_id:
         raise ForbiddenError("not_responsible", "Only the responsible operator may do this.")
-
-
-def _require_same_request(is_same: bool) -> None:
-    if not is_same:
-        raise ConflictError("duplicate_request", "This ID was already used for another request.")
 
 
 def _case_closed() -> ConflictError:
