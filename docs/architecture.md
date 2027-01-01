@@ -40,7 +40,8 @@ flowchart LR
 | `modules/support/` | The [support panel](support-panel.md): lists, accepting, handing over, notes and replies | Built |
 | `modules/operator_requests/` | A passenger asks for an operator | Built |
 | `modules/reservations/` | Reserving, cancelling and delivering an item | Built |
-| Modules for new cases, chat, items and the assistant | The remaining features | Not built yet |
+| `modules/chat/` | The [passenger's chat](chat.md): messages, and the assistant's streamed replies | Built |
+| AI summaries for the support panel | | Not built yet |
 | `frontend/` | The pages | Not built yet |
 
 Each part uses only parts below it: features use `db` and `core`, `db` uses `core`, and `core` uses
