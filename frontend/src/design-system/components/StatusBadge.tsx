@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 
-type StatusTone = "neutral" | "info" | "warning" | "success" | "error";
+type StatusTone = keyof typeof tones;
 const tones = {
   neutral: "bg-neutral-bg text-neutral-text",
   info: "bg-info-bg text-info-text",
+  assistant: "bg-assistant-bg text-assistant-text",
   warning: "bg-warning-bg text-warning-text",
   success: "bg-success-bg text-success-text",
   error: "bg-error-bg text-error-text",

@@ -289,3 +289,12 @@ it.each<[Partial<CaseView>, Record<string, string | null>]>([
   for (const [name, value] of Object.entries(expected))
     expect(lists[0].get(name)).toBe(value);
 });
+
+it("reads how many cases match on all pages", async () => {
+  vi.stubGlobal("fetch", async (path: string) =>
+    path.includes("?")
+      ? Response.json([], { headers: { "X-Total-Count": "45" } })
+      : Response.json([]),
+  );
+  expect(await read(newSession())).toMatchObject({ list: { total: 45 } });
+});

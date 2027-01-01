@@ -1,4 +1,9 @@
-import { HttpError, request, type Session } from "../../../shared/api";
+import {
+  HttpError,
+  request,
+  requestPage,
+  type Session,
+} from "../../../shared/api";
 import {
   CASES_PER_PAGE,
   type Action,
@@ -7,6 +12,7 @@ import {
   type StaffCase,
   type Workflow,
 } from "../../../shared/workflow";
+import { isOlder } from "../../cases/isOlder";
 import {
   toStaffCase,
   type CaseDetail,
@@ -43,19 +49,10 @@ function storeOf(session: Session): Store {
 
 const isStreaming = (c: StaffCase) =>
   c.messages.some((m) => m.status === "streaming");
-const progress = (c: StaffCase) =>
-  c.messages.reduce(
-    (total, m) => total + m.content.length + (m.status === "streaming" ? 0 : 1),
-    0,
-  );
 
 function keepNewest(store: Store, next: StaffCase) {
   const old = store.cases.get(next.id);
-  const isOlder =
-    old &&
-    (next.version < old.version ||
-      (next.version === old.version && progress(next) < progress(old)));
-  if (!isOlder) store.cases.set(next.id, next);
+  if (!old || !isOlder(next, old)) store.cases.set(next.id, next);
 }
 
 async function listCases(token: string, view: CaseView, page: number) {
@@ -68,9 +65,13 @@ async function listCases(token: string, view: CaseView, page: number) {
   if (code) query.set("tracking_code", code);
   else query.set("list", view.queue);
   if (view.kind) query.set("item_type", view.kind);
-  const found = await request<CaseSummary[]>(`support/cases?${query}`, token);
+  const { rows: found, total } = await requestPage<CaseSummary>(
+    `support/cases?${query}`,
+    token,
+  );
   return {
     page,
+    total,
     summaries: found.slice(0, CASES_PER_PAGE),
     more:
       found.length > CASES_PER_PAGE && offset + CASES_PER_PAGE <= LAST_OFFSET,
@@ -138,7 +139,7 @@ export const supportWorkflow: Workflow = {
   async read(session, view, open) {
     const store = storeOf(session);
     const read = ++store.reads;
-    const [{ summaries, page, more }, staff] = await Promise.all([
+    const [{ summaries, page, more, total }, staff] = await Promise.all([
       listLastFilledPage(session.token, view),
       store.staff ?? request<Person[]>("support/operators", session.token),
     ]);
@@ -155,7 +156,7 @@ export const supportWorkflow: Workflow = {
       loads.push(loadCase(store, session.token, open));
     await Promise.all(loads);
     if (!store.newest || store.newest.read < read)
-      store.newest = { read, list: { view, page, ids, more }, open };
+      store.newest = { read, list: { view, page, ids, more, total }, open };
     const { list, open: opened } = store.newest;
     const shown = new Set(opened ? [...list.ids, opened] : list.ids);
     return {

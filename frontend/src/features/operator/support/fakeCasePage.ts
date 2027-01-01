@@ -23,5 +23,6 @@ export function fakeCasePage(
     page: view.page,
     ids: found.slice(start, start + CASES_PER_PAGE).map((c) => c.id),
     more: found.length > start + CASES_PER_PAGE,
+    total: found.length,
   };
 }

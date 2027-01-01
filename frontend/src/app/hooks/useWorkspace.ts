@@ -50,30 +50,26 @@ export function useWorkspace({
   const refresh = useCallback(() => {
     if (!gateway) return;
     const requestedCase = openCase.current;
-    const relevant = () =>
-      user.role === "operator" || requestedCase === openCase.current;
     gateway
       .read(session, caseView, requestedCase)
-      .then((next) => {
-        if (relevant()) acceptSnapshot(next);
-      })
+      .then(acceptSnapshot)
       .catch((error) => {
-        if (relevant() || (error instanceof HttpError && error.status === 401))
+        if (
+          requestedCase === openCase.current ||
+          (error instanceof HttpError && error.status === 401)
+        )
           handleReadError(error);
       });
-  }, [gateway, session, caseView, acceptSnapshot, handleReadError, user.role]);
+  }, [gateway, session, caseView, acceptSnapshot, handleReadError]);
   useEffect(() => {
     alive.current = true;
     refresh();
-    const timer =
-      gateway && (user.role === "operator" || selectedTicket)
-        ? setInterval(refresh, 1000)
-        : undefined;
+    const timer = gateway ? setInterval(refresh, 1000) : undefined;
     return () => {
       alive.current = false;
       clearInterval(timer);
     };
-  }, [gateway, refresh, user.role, selectedTicket]);
+  }, [gateway, refresh]);
   const currentTicket = snapshot?.cases.find((c) => c.id === selectedTicket);
   const stream =
     currentTicket?.status === "assistant" || currentTicket?.status === "waiting"
@@ -136,7 +132,7 @@ export function useWorkspace({
     } finally {
       lock.current = false;
       setSaving(false);
-      if (openCase.current === selectedTicket) refresh();
+      refresh();
     }
   };
   function selectTicket(id: string) {
@@ -146,6 +142,7 @@ export function useWorkspace({
   function openTicket(id: string) {
     selectTicket(id);
     setActionError("");
+    if (id) refresh();
   }
 
   return {

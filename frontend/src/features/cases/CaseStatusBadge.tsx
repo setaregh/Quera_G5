@@ -9,7 +9,7 @@ export function CaseStatusBadge({
   small?: boolean;
 }) {
   const tone = {
-    assistant: "info",
+    assistant: "assistant",
     waiting: "warning",
     in_progress: "info",
     closed: "neutral",
