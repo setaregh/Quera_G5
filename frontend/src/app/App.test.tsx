@@ -47,7 +47,7 @@ it("stops or retries the reply without sending the passenger message again", () 
 it("keeps an edited summary when an old model result arrives", async () => {
   const draft = {
     id: "d",
-    text: "old",
+    text: { details: "old", points: "", question: "" },
     status: "draft" as const,
     stale: false,
   };
@@ -62,11 +62,15 @@ it("keeps an edited summary when an old model result arrives", async () => {
   fireEvent.click(await screen.findByText("پرونده‌های من"));
   fireEvent.click(await screen.findByText(/C-14/));
   fireEvent.click(screen.getByRole("button", { name: "خلاصهٔ گفتگو" }));
-  fireEvent.change(screen.getByLabelText("متن خلاصه"), {
+  fireEvent.change(screen.getByLabelText("مشخصات وسیله"), {
     target: { value: "edited" },
   });
-  summary = { ...draft, text: "late", stale: true };
-  await screen.findByText(/قدیمی/, {}, { timeout: 3000 });
+  summary = {
+    ...draft,
+    text: { ...draft.text, details: "late" },
+    stale: true,
+  };
+  await screen.findByText(/پیام جدیدی فرستاده/, {}, { timeout: 3000 });
   expect(screen.getByDisplayValue("edited")).toBeTruthy();
   expect((screen.getByText("تأیید") as HTMLButtonElement).disabled).toBe(true);
 });

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { Session } from "../../../shared/api";
-import type { CaseDetail } from "./server-case";
+import type { CaseDetail, ServerSummary } from "./server-case";
 import { supportWorkflow } from "./support-api";
 import {
   firstView,
@@ -193,7 +193,13 @@ it("says why the server refused", async () => {
 
 it("refuses an action that has no server route yet", async () => {
   const { fetch } = serve(() => detail);
-  const action: Action = { type: "summarize", ticket: "c", version: 1 };
+  const action: Action = {
+    type: "deliver",
+    ticket: "c",
+    version: 1,
+    reservation: "r",
+    reason: "",
+  };
   await expect(
     supportWorkflow.execute(newSession(), action, "id"),
   ).rejects.toThrow("متصل نیست");
@@ -229,6 +235,7 @@ function serveMany(total: number) {
   const state = { total };
   vi.stubGlobal("fetch", async (path: string) => {
     if (path.includes("/operators")) return Response.json([]);
+    if (path.endsWith("/summary")) return Response.json(null);
     const [url, query] = path.split("?");
     if (!query) {
       const id = url.split("/").at(-1)!;
@@ -297,4 +304,106 @@ it("reads how many cases match on all pages", async () => {
       : Response.json([]),
   );
   expect(await read(newSession())).toMatchObject({ list: { total: 45 } });
+});
+
+const serverSummary: ServerSummary = {
+  id: "s1",
+  status: "draft",
+  is_outdated: false,
+  item_details: "black case",
+  open_points: null,
+  next_question: "any mark?",
+  reviewed_by: null,
+  reviewed_at: null,
+  last_approved: null,
+};
+function serveSummary(answer: (path: string, init?: RequestInit) => unknown) {
+  const asked: string[] = [];
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.includes("/operators")) return Response.json([]);
+    if (path.includes("?")) return Response.json([{ id: "c", version: 1 }]);
+    if (!path.includes("/summar")) return Response.json(detail);
+    asked.push(path.replace("/api/v1/support/cases/", ""));
+    return Response.json(await answer(path, init));
+  });
+  vi.stubGlobal("fetch", fetch);
+  return { fetch, asked };
+}
+const summaryOf = (data: Awaited<ReturnType<typeof read>>) =>
+  data.role === "operator" ? data.cases[0].summary : undefined;
+
+it("loads the summary of the open case only", async () => {
+  const { asked } = serveSummary(() => serverSummary);
+  const session = newSession();
+  expect(summaryOf(await read(session))).toBeUndefined();
+  expect(asked).toEqual([]);
+  expect(summaryOf(await read(session, firstView, "c"))).toEqual({
+    id: "s1",
+    status: "draft",
+    stale: false,
+    text: { details: "black case", points: "", question: "any mark?" },
+    reviewer: undefined,
+    reviewedAt: undefined,
+    lastApproved: undefined,
+  });
+  expect(asked).toEqual(["c/summary"]);
+});
+
+it("reads the approved summary behind a newer one", async () => {
+  const last_approved = {
+    ...serverSummary,
+    id: "s0",
+    status: "approved" as const,
+    reviewed_by: amir,
+    reviewed_at: at,
+  };
+  serveSummary(() => ({ ...serverSummary, status: "failed", last_approved }));
+  const found = summaryOf(await read(newSession(), firstView, "c"));
+  expect(found).toMatchObject({
+    status: "failed",
+    lastApproved: { id: "s0", status: "approved", reviewer: "Amir" },
+  });
+});
+
+it("knows when a case has no summary", async () => {
+  serveSummary(() => null);
+  expect(summaryOf(await read(newSession(), firstView, "c"))).toBeNull();
+});
+
+const change = { ticket: "c", version: 1, summary: "s1" };
+const text = { details: "navy", points: "none", question: "mark?" };
+it.each<[Action, string, object?]>([
+  [{ type: "summarize", ticket: "c", version: 1 }, "c/summaries"],
+  [
+    { ...change, type: "approve", text },
+    "c/summaries/s1/approve",
+    { item_details: "navy", open_points: "none", next_question: "mark?" },
+  ],
+  [{ ...change, type: "reject" }, "c/summaries/s1/reject"],
+])("sends $type for a summary", async (action, path, body) => {
+  const { fetch, asked } = serveSummary(() => serverSummary);
+  await supportWorkflow.execute(newSession(), action, "id");
+  expect(asked).toEqual([path]);
+  const init = fetch.mock.calls[0][1];
+  expect(init?.method).toBe("POST");
+  expect(init?.body && JSON.parse(String(init.body))).toEqual(body);
+});
+
+it("keeps an approved summary when an older answer arrives last", async () => {
+  let release = (_: ServerSummary) => {};
+  const late = new Promise<ServerSummary>((resolve) => (release = resolve));
+  const approved = { ...serverSummary, status: "approved" as const };
+  const { asked } = serveSummary((_, init) =>
+    init?.method === "POST" ? approved : late,
+  );
+  const session = newSession();
+  const slow = read(session, firstView, "c");
+  await vi.waitFor(() => expect(asked).toHaveLength(1));
+  await supportWorkflow.execute(
+    session,
+    { ...change, type: "approve", text },
+    "id",
+  );
+  release(serverSummary);
+  expect(summaryOf(await slow)?.status).toBe("approved");
 });

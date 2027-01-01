@@ -6,6 +6,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -18,7 +19,7 @@ from app.db.engine import Database
 from app.dependencies import Resources, provide
 from app.main import create_app
 from app.modules.chat.model import ModelError, ModelMessage
-from app.modules.summaries import worker
+from app.modules.summaries import limits, worker
 from tests.db.auth import bearer, sign_in
 from tests.db.connections import eventually
 from tests.db.records import Records
@@ -287,3 +288,60 @@ async def test_summary_needs_an_open_case_with_a_message(panel: Panel) -> None:
     refused(await panel.post("summaries"), 409, "case_closed")
     refused(await panel.post(f"summaries/{draft}/approve", WRITTEN), 409, "case_closed")
     assert (await panel.newest())["id"] == draft
+
+
+async def test_approved_summary_stays_visible_behind_a_newer_one(panel: Panel) -> None:
+    await panel.write("کیس مشکی")
+    first = await panel.draft()
+    assert (await panel.newest())["last_approved"] is None
+    approved = (await panel.post(f"summaries/{first}/approve", EDITED)).json()
+    assert approved["last_approved"] is None
+
+    panel.model.fails = True
+    await panel.write("یک برچسب هم دارد")
+    await panel.draft()
+    failed = await panel.newest()
+    assert failed["status"] == "failed"
+    assert failed["last_approved"]["id"] == first
+    assert failed["last_approved"]["is_outdated"] is True
+    assert {name: failed["last_approved"][name] for name in EDITED} == EDITED
+
+    panel.model.fails = False
+    second = await panel.draft()
+    rejected = (await panel.post(f"summaries/{second}/reject")).json()
+    assert (rejected["status"], rejected["last_approved"]["id"]) == ("rejected", first)
+
+
+async def test_summaries_of_one_case_are_limited(
+    panel: Panel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await panel.write("کیس مشکی")
+    monkeypatch.setattr(limits, "SUMMARIES", 2)
+    await panel.draft()
+    panel.model.may_answer.clear()
+    writing = (await panel.post("summaries")).json()["id"]
+    assert (await panel.post("summaries")).json()["id"] == writing
+
+    await panel.write("یک برچسب هم دارد")
+    refused = await panel.post("summaries")
+    assert refused.status_code == 429
+    assert refused.json()["error"]["code"] == "too_many_summaries"
+    assert refused.headers["retry-after"] == "60"
+    assert (await panel.ready())["id"] == writing
+    assert len(panel.model.prompts) == 2
+
+    monkeypatch.setattr(limits, "WINDOW", timedelta(0))
+    assert (await panel.post("summaries")).status_code == 200
+
+
+async def test_limit_of_one_case_does_not_stop_another(
+    panel: Panel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await panel.write("کیس مشکی")
+    monkeypatch.setattr(limits, "SUMMARIES", 1)
+    await panel.draft()
+    assert (await panel.post("summaries")).status_code == 429
+    trip = await panel.records.trip(passenger_id=panel.passenger_id)
+    panel.case = await panel.records.case(trip_id=trip, status="assistant")
+    await panel.write("کلیدم گم شده")
+    assert (await panel.post("summaries")).status_code == 200

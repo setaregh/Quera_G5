@@ -137,7 +137,8 @@ expiry or closing the tab. Account-specific drafts stay in memory, and reloading
 Login, logout, identity, passenger trips and the operator's support panel use the FastAPI routes.
 Passengers can reopen a case from its trip, follow the assistant's reply, stop or retry it
 and ask for an operator. Operators can look up vehicles and register driver reports.
-Inventory reads, matching and summaries are [pending](frontend/agent.md). Use the server's
+Operators can summarize a chat, and edit, approve or reject the summary. Inventory reads and matching
+are [pending](frontend/agent.md). Use the server's
 default `AI_MODE=mock` for local testing. Keep provider credentials on the server.
 See [browser checks](RESULTS.md#browser-checks) for tests and outstanding integration work.
 

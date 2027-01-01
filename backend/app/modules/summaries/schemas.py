@@ -29,7 +29,7 @@ class Reviewer(ResponseSchema):
     full_name: str
 
 
-class SummaryResponse(ResponseSchema):
+class SummaryVersion(ResponseSchema):
     id: uuid.UUID
     status: SummaryStatus
     is_outdated: bool
@@ -40,3 +40,7 @@ class SummaryResponse(ResponseSchema):
     reviewed_by: Reviewer | None
     reviewed_at: datetime | None
     created_at: datetime
+
+
+class SummaryResponse(SummaryVersion):
+    last_approved: SummaryVersion | None

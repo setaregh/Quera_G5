@@ -1,7 +1,7 @@
 """Asks for a summary of a chat, and lets an operator correct and approve it, or reject it."""
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from sqlalchemy import func, select
@@ -14,6 +14,7 @@ from app.db.leases import RunOwner, end_run, start_run
 from app.db.locks import lock_case, lock_model_run
 from app.models import Case, Message, ModelRun, Summary, User
 from app.modules.chat.model import ModelMessage
+from app.modules.summaries.limits import check_summary_limit
 from app.modules.summaries.prompt import SummaryText, build_prompt
 
 
@@ -41,6 +42,7 @@ class SummaryView:
     reviewed_by: User | None
     reviewed_at: datetime | None
     created_at: datetime
+    last_approved: "SummaryView | None" = None
 
 
 async def get_newest(session: AsyncSession, case_id: uuid.UUID) -> SummaryView | None:
@@ -62,10 +64,12 @@ async def request_summary(
         if last_message_id is None:
             raise ConflictError("nothing_to_summarize", "The passenger has not written anything.")
         newest = await _newest(session, case.id)
-        if newest is not None and newest.status is SummaryStatus.GENERATING:
-            if newest.last_message_id == last_message_id:
-                return await _view(session, newest), None
-            await _end_run_of(session, newest)
+        writing = newest if newest and newest.status is SummaryStatus.GENERATING else None
+        if writing is not None and writing.last_message_id == last_message_id:
+            return await _view(session, writing), None
+        await check_summary_limit(session, case.id)
+        if writing is not None:
+            await _end_run_of(session, writing)
 
         chat = await session.scalars(
             select(Message).where(Message.case_id == case.id).order_by(Message.seq)
@@ -126,14 +130,19 @@ async def _review(
     return await _view(session, await _load(session, summary.case_id, summary.id))
 
 
-async def _newest(session: AsyncSession, case_id: uuid.UUID) -> Summary | None:
-    summary: Summary | None = await session.scalar(
+async def _newest(
+    session: AsyncSession, case_id: uuid.UUID, status: SummaryStatus | None = None
+) -> Summary | None:
+    query = (
         select(Summary)
         .where(Summary.case_id == case_id)
         .options(joinedload(Summary.reviewed_by))
         .order_by(Summary.created_at.desc(), Summary.id.desc())
         .limit(1)
     )
+    if status is not None:
+        query = query.where(Summary.status == status)
+    summary: Summary | None = await session.scalar(query)
     return summary
 
 
@@ -173,6 +182,16 @@ async def _end_run_of(session: AsyncSession, summary: Summary) -> None:
 
 async def _view(session: AsyncSession, summary: Summary) -> SummaryView:
     newest_message_id = await _last_passenger_message(session, summary.case_id)
+    view = _as_view(summary, newest_message_id)
+    if summary.status is SummaryStatus.APPROVED:
+        return view
+    approved = await _newest(session, summary.case_id, SummaryStatus.APPROVED)
+    if approved is None:
+        return view
+    return replace(view, last_approved=_as_view(approved, newest_message_id))
+
+
+def _as_view(summary: Summary, newest_message_id: uuid.UUID | None) -> SummaryView:
     return SummaryView(
         id=summary.id,
         status=summary.status,

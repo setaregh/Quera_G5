@@ -52,6 +52,16 @@ export type Ticket = {
   created?: string;
   version: number;
 };
+export type SummaryText = { details: string; points: string; question: string };
+export type ChatSummary = {
+  id: string;
+  text: SummaryText;
+  stale: boolean;
+  status: "generating" | "draft" | "approved" | "failed" | "rejected";
+  reviewer?: string;
+  reviewedAt?: string;
+  lastApproved?: ChatSummary;
+};
 export type StaffCase = Ticket & {
   passenger: string;
   vehicle: { name: string; plate: string; driver: string };
@@ -64,12 +74,7 @@ export type StaffCase = Ticket & {
     reason?: string;
     at: string;
   }[];
-  summary?: {
-    id: string;
-    text: string;
-    stale: boolean;
-    status: "generating" | "draft" | "approved" | "failed" | "rejected";
-  };
+  summary?: ChatSummary | null;
 };
 export type Report = {
   code: string;
@@ -123,11 +128,13 @@ export type Snapshot = { revision: number } & (
 export type Action =
   | { type: "open"; trip: string; kind: Kind; text: string }
   | ({ ticket: string; version: number } & (
-      | { type: "accept" | "escalate" | "summarize" }
+      | { type: "accept" | "escalate" }
+      | { type: "summarize" }
       | { type: "send" | "note" | "close"; text: string }
       | { type: "handoff"; to: string }
       | { type: "stop" | "retry"; message: string }
-      | { type: "approve" | "reject"; summary: string; text: string }
+      | { type: "approve"; summary: string; text: SummaryText }
+      | { type: "reject"; summary: string }
       | { type: "reserve"; item: string; itemVersion: number; reason: string }
       | { type: "deliver" | "cancel"; reservation: string; reason: string }
     ))
@@ -141,7 +148,7 @@ export type Action =
   | { type: "merge"; item: string; other: string; version: number };
 export type Run = (action: Action) => Promise<boolean>;
 
-export type Section = "items" | "summaries";
+export type Section = "items";
 export interface Workflow {
   missing?: Section[];
   read(session: Session, view: CaseView, open: string): Promise<Snapshot>;

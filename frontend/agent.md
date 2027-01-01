@@ -19,7 +19,7 @@ Unicode code point offset. Use AI_MODE=mock on the server for local tests.
 | Jira | Owner | Needed |
 | --- | --- | --- |
 | FPFA-13–15 | Mehrnoosh Mashouf | Auth, trips and creation connected. |
-| FPFA-16–18 | Sepehr Yekta | Chat connected. Summary integration owned by Sepehr. |
+| FPFA-16–18 | Sepehr Yekta | Chat and summaries connected. |
 | FPFA-19–21 | Negar Parvaresh | Case queues, versioned owner changes, history, notes and replies |
 | FPFA-22–24 | Alex.zareee | Inventory reads, edits, comparison reasons and merge |
 | FPFA-25–27 | setare gholamzade | Reservation IDs, cancellation, delivery and closure |
