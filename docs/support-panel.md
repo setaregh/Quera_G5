@@ -17,7 +17,8 @@ answers 403 to a passenger. The fields are listed at `/docs` when the backend ru
 
 ## Lists
 
-`GET /support/cases?list=waiting`, `mine` or `closed`. Without `list`, it searches every case. Add
+`GET /support/cases?list=waiting`, `mine` or `closed`. Without `list`, it searches every case. The
+`X-Total-Count` header says how many cases match on all pages together. Add
 `tracking_code` (`C-14`, `14` or `۱۴`), `item_type`, `limit` (at most 100) and `offset` as needed.
 
 ## Repeated requests

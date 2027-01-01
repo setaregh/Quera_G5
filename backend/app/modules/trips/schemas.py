@@ -12,3 +12,4 @@ class TripResponse(ResponseSchema):
     destination: str
     started_at: datetime
     ended_at: datetime
+    case_count: int

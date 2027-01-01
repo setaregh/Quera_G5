@@ -69,7 +69,7 @@ async def list_cases(
     item_type: ItemType | None,
     limit: int,
     offset: int,
-) -> Sequence[Case]:
+) -> tuple[Sequence[Case], int]:
     query = _in_list(select(Case), case_list, operator_id)
     if tracking_code is not None:
         query = query.where(Case.tracking_code == _full_code(tracking_code))
@@ -77,7 +77,9 @@ async def list_cases(
         query = query.where(Case.item_type == item_type)
     async with session.begin():
         cases = await session.scalars(query.options(*_SUMMARY).limit(limit).offset(offset))
-        return cases.all()
+        matching = query.with_only_columns(Case.id).order_by(None).subquery()
+        total = await session.scalar(select(func.count()).select_from(matching))
+        return cases.all(), total or 0
 
 
 async def get_case(session: AsyncSession, case_id: uuid.UUID) -> Case:

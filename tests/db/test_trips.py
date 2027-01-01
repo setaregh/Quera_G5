@@ -21,6 +21,8 @@ async def test_trip_list_is_scoped_to_the_signed_in_passenger(
     vehicle = await records.vehicle()
     own_trip = await records.trip(passenger_id=first, vehicle_id=vehicle)
     latest_trip = await records.trip(passenger_id=first, vehicle_id=vehicle, ended_at=FOUND_AT)
+    await records.case(trip_id=own_trip)
+    await records.case(trip_id=own_trip, status="waiting")
     other_trip = await records.trip(
         passenger_id=second, vehicle_id=vehicle, ended_at=FOUND_AT + timedelta(hours=1)
     )
@@ -32,6 +34,7 @@ async def test_trip_list_is_scoped_to_the_signed_in_passenger(
     )
     assert answer.status_code == 200
     assert [trip["id"] for trip in answer.json()] == [str(latest_trip), str(own_trip)]
+    assert [trip["case_count"] for trip in answer.json()] == [0, 2]
     assert answer.headers["cache-control"] == "no-store"
     second_answer = await api_client.get(
         "/api/v1/trips", headers=bearer(await sign_in(api_client, "second"))
