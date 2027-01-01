@@ -25,6 +25,7 @@ export class HttpError extends Error {
       item_already_reserved: "این وسیله قبلاً رزرو شده است.",
       reservation_ended: "این رزرو پایان یافته است.",
       item_changed: "مشخصات وسیله تغییر کرده است.",
+      operator_responsible: "اکنون کارشناس پاسخ‌گو است.",
       case_closed: "پرونده بسته شده است.",
       case_already_accepted: "کارشناس دیگری این پرونده را قبول کرده است.",
       case_not_waiting: "مسافر هنوز درخواست کارشناس نداده است.",
@@ -84,8 +85,9 @@ export async function request<T>(
   path: string,
   token?: string,
   body?: object,
+  method?: "POST",
 ): Promise<T> {
-  return (await send(path, token, body)).json();
+  return (await send(path, token, body, method)).json();
 }
 export const logout = (token: string) =>
   send("auth/logout", token, undefined, "POST");

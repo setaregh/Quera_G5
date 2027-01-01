@@ -9,29 +9,29 @@ and driver report registration. Vehicle lookup uses the operator token. The UI s
 a private mark pending agreement on optionality. The receipt identifies a report, not the
 current inventory item after a merge.
 
-The passenger adapter in src/features/trips/passenger-api.ts creates cases and requests an
-operator. It shows server acknowledgements in memory until reload or logout. Only the operator
-workspace polls. Enable passenger refresh when authenticated case reads are available.
+The passenger adapter in src/features/trips/passenger-api.ts reads passenger cases by trip,
+loads history in sequence order, requests the first reply after registration and supports
+messaging, stop, retry and escalation. The open chat polls every second for operator updates.
+src/features/cases/reply-stream.ts resumes SSE by Unicode code point offset. Use AI_MODE=mock
+on the server for local tests.
 
 ## Integration dependencies
 
 | Jira | Owner | Needed |
 | --- | --- | --- |
-| FPFA-13–15 | Mehrnoosh Mashouf | Passenger case list and details by trip. Auth, trips and creation are connected. |
-| FPFA-16–18 | Sepehr Yekta | Chat, authenticated SSE, stop/retry, acknowledgement IDs |
+| FPFA-13–15 | Mehrnoosh Mashouf | Auth, trips and creation connected. |
+| FPFA-16–18 | Sepehr Yekta | Chat connected. Summary integration owned by Sepehr. |
 | FPFA-19–21 | Negar Parvaresh | Case queues, versioned owner changes, history, notes and replies |
 | FPFA-22–24 | Alex.zareee | Inventory reads, edits, comparison reasons and merge |
 | FPFA-25–27 | setare gholamzade | Reservation IDs, cancellation, delivery and closure |
 | FPFA-10–12 | Kamyar Nakhaei | Shared PostgreSQL schema, migrations and seed |
 
-Confirm ownership and endpoints for summary generation, editing and approval. No dedicated issue
-was visible among the numbered tasks.
+Coordinate support layout changes with Negar.
 
 ## Adapter checklist
 
 Extend the registered workflows in src/app/App.tsx as the remaining routes become available.
-Keep the items flag until inventory reads work. Remove the chat flag when message history and
-sending are connected. The shared workflow types describe the UI only.
+Keep the items flag until inventory reads work. The shared workflow types describe the UI only.
 Keep the operator projection separate from passenger responses on the server. Authorize every
 write inside its transaction. Map stable conflict codes to HttpError and never include the
 driver's private mark or internal notes in chat, model requests or passenger errors.

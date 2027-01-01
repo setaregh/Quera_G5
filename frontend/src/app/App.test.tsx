@@ -135,23 +135,25 @@ afterEach(() => {
 });
 function auth(user: User) {
   const fetch = vi.fn(async (path: string) =>
-    path.endsWith("logout")
-      ? new Response(null, { status: 204 })
-      : Response.json(
-          path.endsWith("login")
-            ? { access_token: "sample", expires_in: 1800 }
-            : path.endsWith("me")
-              ? user
-              : [
-                  {
-                    id: "t",
-                    origin: "A",
-                    destination: "B",
-                    started_at: at,
-                    ended_at: at,
-                  },
-                ],
-        ),
+    path.endsWith("/cases")
+      ? Response.json([])
+      : path.endsWith("logout")
+        ? new Response(null, { status: 204 })
+        : Response.json(
+            path.endsWith("login")
+              ? { access_token: "sample", expires_in: 1800 }
+              : path.endsWith("me")
+                ? user
+                : [
+                    {
+                      id: "t",
+                      origin: "A",
+                      destination: "B",
+                      started_at: at,
+                      ended_at: at,
+                    },
+                  ],
+          ),
   );
   vi.stubGlobal("fetch", fetch);
   return fetch;
@@ -312,8 +314,35 @@ it("opens a passenger case and escalates the acknowledged report", async () => {
       { status: 201 },
     ),
   );
+  let waiting = false;
+  fetch.mockImplementation(async (path: string) => {
+    if (path.endsWith("/operator-request")) waiting = true;
+    return Response.json({
+      id: "case-1",
+      tracking_code: "C-101",
+      trip_id: "t",
+      item_type: "bag",
+      version: waiting ? 2 : 1,
+      status: waiting ? "waiting" : "assistant",
+      assigned_operator: null,
+      messages: [
+        {
+          id: "first",
+          sender_type: "passenger",
+          seq: 1,
+          status: "complete",
+          content: "کیف آبی",
+          created_at: at,
+        },
+      ],
+    });
+  });
   fireEvent.submit(form);
   await screen.findByText("C-101");
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/v1/cases/case-1/reply",
+    expect.objectContaining({ method: "POST", body: undefined }),
+  );
   expect(fetch).toHaveBeenCalledWith(
     "/api/v1/cases",
     expect.objectContaining({
@@ -321,10 +350,7 @@ it("opens a passenger case and escalates the acknowledged report", async () => {
       body: expect.stringContaining("client_message_id"),
     }),
   );
-  expect(screen.queryByRole("textbox")).toBeNull();
-  fetch.mockResolvedValueOnce(
-    Response.json({ id: "case-1", status: "waiting" }),
-  );
+  expect(screen.getByRole("textbox")).toBeTruthy();
   fireEvent.click(screen.getByText("درخواست کارشناس"));
   await screen.findByText("منتظر کارشناس");
   expect(fetch).toHaveBeenCalledWith(

@@ -161,7 +161,7 @@ export function Workspace({
         <fieldset disabled={saving} className="min-w-0">
           <legend className="sr-only">محتوای بخش جاری</legend>
           {user.role === "passenger" ? (
-            current ? (
+            ticket ? (
               <>
                 <Button
                   variant="soft"
@@ -170,13 +170,11 @@ export function Workspace({
                 >
                   بازگشت به سفرها
                 </Button>
-                <Chat
-                  ticket={current}
-                  user={user}
-                  run={run}
-                  pageHeading
-                  receiptOnly={gateway?.missing?.includes("chat")}
-                />
+                {current?.messages.length ? (
+                  <Chat ticket={current} user={user} run={run} pageHeading />
+                ) : (
+                  !error && <p role="status">در حال دریافت گفتگو…</p>
+                )}
               </>
             ) : (
               <Trips

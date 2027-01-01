@@ -184,9 +184,23 @@ development database. In `src/features/operator/support/`, `support-api.test.ts`
 | Close without delivery | Case in the closed list, reason in the history and not in the chat |
 | Hold an old case answer for 3 s and hand off meanwhile | New owner on the screen after 1.0 s, unchanged by the late answer. Draft kept, sending disabled, old owner refused with 403 `not_responsible` |
 
+### Passenger workflow on Windows after PR #26
+
+With the seeded PostgreSQL database and AI_MODE=mock, sign in as passenger1 and operator1.
+Register a case, follow the first reply, send the same message ID twice, stop and retry,
+then send another message, escalate, accept, add a private note and reply as the operator.
+The Vite-loaded frontend adapters ran against FastAPI through the development proxy.
+C-105 reopened in a fresh passenger session. Both streams completed, the repeated message
+appeared once, and the passenger received the operator reply without the private note.
+
+- From frontend/, TypeScript and the production build passed. Vitest with a 20-second
+  per-test timeout passed 53 tests across five files, including SSE reconnection.
+- From the repository root, pytest -q tests/db/test_chat.py tests/test_chat_model.py
+  passed 42 tests against the isolated test database.
+
 ### Pending integration checks
 
-These require the missing routes and a real database. Only the delayed browser response has run, see above. For the six core
+Use the results above and the API coverage table to track the remaining browser checks. For the six core
 pytest cases use HTTP requests, mock only the model, and verify committed rows from another
 connection. For races start the second request before the first returns.
 

@@ -13,7 +13,6 @@ export function Chat({
   run,
   pageHeading = false,
   docked = false,
-  receiptOnly = false,
   back,
   actions,
 }: {
@@ -22,7 +21,6 @@ export function Chat({
   run: Run;
   pageHeading?: boolean;
   docked?: boolean;
-  receiptOnly?: boolean;
   back?: () => void;
   actions?: ReactNode;
 }) {
@@ -88,8 +86,7 @@ export function Chat({
               درخواست کارشناس
             </Button>
           )}
-          {!c.owner &&
-            c.status !== "closed" &&
+          {(c.status === "assistant" || c.status === "waiting") &&
             last?.sender === "assistant" &&
             (last.status === "streaming" ? (
               <Button
@@ -115,13 +112,16 @@ export function Chat({
           فقط کارشناس این پرونده می‌تواند پاسخ بدهد. پیش‌نویس شما محفوظ است.
         </InlineAlert>
       )}
-      {receiptOnly && (
-        <InlineAlert tone="warning">
-          گزارش ثبت شد. کد پیگیری را نگه دارید. این رسید تا بازخوانی صفحه در
-          دسترس است و پیام‌های جدید در آن نمایش داده نمی‌شوند.
-        </InlineAlert>
-      )}
-      {!receiptOnly && c.status !== "closed" && (
+      {!staff &&
+        (c.status === "assistant" || c.status === "waiting") &&
+        last?.sender === "passenger" && (
+          <Button
+            onClick={() => run({ ...ref, type: "retry", message: last.id })}
+          >
+            دریافت پاسخ دستیار
+          </Button>
+        )}
+      {c.status !== "closed" && (
         <Composer
           key={c.id}
           scope={user.id + ":" + c.id + ":send"}
