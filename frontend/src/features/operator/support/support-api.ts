@@ -9,19 +9,23 @@ import {
   type Action,
   type CasePage,
   type CaseView,
+  type ChatSummary,
   type StaffCase,
   type Workflow,
 } from "../../../shared/workflow";
 import { isOlder } from "../../cases/isOlder";
 import {
   toStaffCase,
+  toSummary,
   type CaseDetail,
   type CaseSummary,
   type Person,
+  type ServerSummary,
 } from "./server-case";
 
 type Store = {
   cases: Map<string, StaffCase>;
+  summaries: Map<string, { read: number; summary: ChatSummary | null }>;
   staff?: Person[];
   reads: number;
   newest?: { read: number; list: CasePage; open: string };
@@ -38,6 +42,7 @@ let revision = 0;
 function storeOf(session: Session): Store {
   const store = stores.get(session) ?? {
     cases: new Map(),
+    summaries: new Map(),
     reads: 0,
     loading: new Map(),
     active: 0,
@@ -53,6 +58,51 @@ const isStreaming = (c: StaffCase) =>
 function keepNewest(store: Store, next: StaffCase) {
   const old = store.cases.get(next.id);
   if (!old || !isOlder(next, old)) store.cases.set(next.id, next);
+}
+
+function keepSummary(
+  store: Store,
+  id: string,
+  read: number,
+  found: ServerSummary | null,
+) {
+  const shown = store.summaries.get(id);
+  if (!shown || shown.read < read)
+    store.summaries.set(id, { read, summary: found && toSummary(found) });
+}
+
+async function loadSummary(
+  store: Store,
+  token: string,
+  id: string,
+  read: number,
+) {
+  const path = `support/cases/${id}/summary`;
+  const found = await request<ServerSummary | null>(path, token);
+  keepSummary(store, id, read, found);
+}
+
+async function changeSummary(
+  session: Session,
+  action: Extract<Action, { type: "summarize" | "approve" | "reject" }>,
+) {
+  const path = `support/cases/${action.ticket}/summaries`;
+  const changed = await request<ServerSummary>(
+    action.type === "summarize"
+      ? path
+      : `${path}/${action.summary}/${action.type}`,
+    session.token,
+    action.type === "approve"
+      ? {
+          item_details: action.text.details,
+          open_points: action.text.points,
+          next_question: action.text.question,
+        }
+      : undefined,
+    "POST",
+  );
+  const store = storeOf(session);
+  keepSummary(store, action.ticket, ++store.reads, changed);
 }
 
 async function listCases(token: string, view: CaseView, page: number) {
@@ -135,13 +185,14 @@ function requestFor(action: Action, id: string): [string, object] {
 }
 
 export const supportWorkflow: Workflow = {
-  missing: ["items", "summaries"],
+  missing: ["items"],
   async read(session, view, open) {
     const store = storeOf(session);
     const read = ++store.reads;
     const [{ summaries, page, more, total }, staff] = await Promise.all([
       listLastFilledPage(session.token, view),
       store.staff ?? request<Person[]>("support/operators", session.token),
+      open && loadSummary(store, session.token, open, read),
     ]);
     store.staff = staff;
     const changed = summaries.filter(({ id, version }) => {
@@ -162,7 +213,11 @@ export const supportWorkflow: Workflow = {
     return {
       role: "operator",
       revision: ++revision,
-      cases: [...shown].flatMap((id) => store.cases.get(id) ?? []),
+      cases: [...shown].flatMap((id) => {
+        const found = store.cases.get(id);
+        if (!found) return [];
+        return { ...found, summary: store.summaries.get(id)?.summary };
+      }),
       list,
       items: [],
       staff: staff.map((p) => ({ id: p.id, name: p.full_name })),
@@ -185,6 +240,14 @@ export const supportWorkflow: Workflow = {
         },
       );
       return { reportCode: receipt.tracking_code };
+    }
+    if (
+      action.type === "summarize" ||
+      action.type === "approve" ||
+      action.type === "reject"
+    ) {
+      await changeSummary(session, action);
+      return {};
     }
     const [path, body] = requestFor(action, id);
     if (!("ticket" in action)) throw new HttpError(501, "not_connected");

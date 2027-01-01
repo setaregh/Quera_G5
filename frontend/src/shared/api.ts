@@ -38,6 +38,12 @@ export class HttpError extends Error {
       too_many_answers:
         "پیام‌های زیادی فرستاده‌اید. یک دقیقه صبر کنید. متن شما محفوظ است.",
       waiting_for_operator: "منتظر پذیرش کارشناس هستید.",
+      summary_outdated:
+        "مسافر پیام جدیدی فرستاده است. یک خلاصهٔ جدید تهیه کنید.",
+      summary_not_a_draft: "این خلاصه قبلاً بررسی شده است.",
+      too_many_summaries:
+        "برای این پرونده چند خلاصه گرفته‌اید. یک دقیقه صبر کنید.",
+      nothing_to_summarize: "مسافر هنوز پیامی ننوشته است.",
       operator_responsible: "کارشناس به این پرونده پاسخ می‌دهد.",
       duplicate_request: "این درخواست قبلاً ثبت شده است.",
       not_connected: "این بخش هنوز به سرور متصل نیست.",

@@ -11,7 +11,12 @@ import {
 import { useState } from "react";
 import type { User } from "../../../shared/api";
 import { Support } from "./Support";
-import { firstView, type StaffCase } from "../../../shared/workflow";
+import { CaseSummary } from "./CaseSummary";
+import {
+  firstView,
+  type ChatSummary,
+  type StaffCase,
+} from "../../../shared/workflow";
 import { fakeCasePage } from "./fakeCasePage";
 
 const at = "2026-12-01T16:00:00Z";
@@ -204,26 +209,193 @@ it("lists the cases in the order of the server and opens the chosen one", () => 
   expect(open).toHaveBeenCalledWith("C-22");
 });
 
-it("opens the summary from the case header and keeps edits when it closes", () => {
-  const draft = {
-    id: "d",
-    text: "draft",
-    status: "draft",
-    stale: false,
-  } as const;
-  show("c", [{ ...ticket, summary: draft }]);
-  expect(screen.queryByLabelText("متن خلاصه")).toBeNull();
+const written: ChatSummary = {
+  id: "s1",
+  text: { details: "black case", points: "no mark", question: "any mark?" },
+  status: "draft",
+  stale: false,
+};
+const edited = { ...written.text, details: "navy case" };
+function showSummary(
+  summary: StaffCase["summary"],
+  changes: Partial<StaffCase> = {},
+) {
+  const run = vi.fn(async () => true);
+  const view = (next: StaffCase["summary"]) => (
+    <CaseSummary
+      c={{ ...ticket, ...changes, summary: next }}
+      run={run}
+      error=""
+    />
+  );
+  const { rerender } = render(view(summary));
+  fireEvent.click(screen.getByRole("button", { name: /خلاصهٔ گفتگو/ }));
+  return {
+    run,
+    update: (next: StaffCase["summary"]) => rerender(view(next)),
+  };
+}
+const details = () =>
+  screen.getByLabelText<HTMLTextAreaElement>("مشخصات وسیله");
+const edit = (value: string) =>
+  fireEvent.change(details(), { target: { value } });
+const button = (name: string) =>
+  screen.queryByRole<HTMLButtonElement>("button", { name });
 
-  const button = screen.getByRole("button", { name: "خلاصهٔ گفتگو" });
-  fireEvent.click(button);
-  fireEvent.change(screen.getByLabelText("متن خلاصه"), {
-    target: { value: "edited" },
-  });
+it("opens the summary from the case header and keeps edits when it closes", () => {
+  showSummary(written);
+  edit("navy case");
   fireEvent.click(screen.getByRole("button", { name: "بستن پنجره" }));
   expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "خلاصهٔ گفتگو" }));
+  expect(details().value).toBe("navy case");
+});
 
-  fireEvent.click(button);
-  expect(screen.getByDisplayValue("edited")).toBeTruthy();
+it("asks for a summary with one click and waits for it", () => {
+  const { run, update } = showSummary(null);
+  expect(run.mock.calls).toEqual([
+    [{ type: "summarize", ticket: "c", version: 1 }],
+  ]);
+  const empty = { details: "", points: "", question: "" };
+  update({ ...written, text: empty, status: "generating" });
+  expect(screen.getByText("در حال تهیهٔ خلاصه…")).toBeTruthy();
+  expect(button("تهیهٔ خلاصهٔ جدید")).toBeNull();
+  update(written);
+  expect(screen.getByDisplayValue("any mark?")).toBeTruthy();
+});
+
+it("starts nothing by itself unless an open case has no summary", () => {
+  for (const [summary, status] of [
+    [undefined, "in_progress"],
+    [null, "closed"],
+    [{ ...written, status: "failed" }, "in_progress"],
+  ] as const) {
+    const { run } = showSummary(summary, { status });
+    expect(run).not.toHaveBeenCalled();
+    cleanup();
+  }
+});
+
+it("approves the summary as the operator edited it", async () => {
+  const { run, update } = showSummary(written);
+  edit("  ");
+  expect(button("تأیید")?.disabled).toBe(true);
+  edit("navy case");
+  fireEvent.click(screen.getByRole("button", { name: "تأیید" }));
+  expect(run).toHaveBeenCalledWith({
+    type: "approve",
+    ticket: "c",
+    version: 1,
+    summary: "s1",
+    text: edited,
+  });
+  update({
+    ...written,
+    text: edited,
+    status: "approved",
+    reviewer: "Amir",
+    reviewedAt: at,
+  });
+  await waitFor(() => expect(button("تأیید")).toBeNull());
+  expect(screen.getByText("تأیید شده")).toBeTruthy();
+  expect(screen.getByText("Amir")).toBeTruthy();
+  expect(screen.getByText("navy case")).toBeTruthy();
+  expect(screen.queryByText(/محفوظ است/)).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+it("rejects a summary and offers a new one", () => {
+  const { run, update } = showSummary(written);
+  fireEvent.click(screen.getByRole("button", { name: "رد" }));
+  expect(run).toHaveBeenCalledWith({
+    type: "reject",
+    ticket: "c",
+    version: 1,
+    summary: "s1",
+  });
+  update({ ...written, status: "rejected" });
+  expect(screen.getByText("رد شده")).toBeTruthy();
+  expect(screen.queryByText("black case")).toBeNull();
+  expect(button("تهیهٔ خلاصهٔ جدید")).toBeTruthy();
+});
+
+it("warns about an old summary and does not let it be approved", () => {
+  const { update } = showSummary(written);
+  edit("navy case");
+  update({ ...written, stale: true });
+  expect(screen.getByText(/پیام جدیدی فرستاده/)).toBeTruthy();
+  expect(button("تأیید")?.disabled).toBe(true);
+  expect(details().value).toBe("navy case");
+  fireEvent.click(screen.getByRole("button", { name: "بستن پنجره" }));
+  expect(
+    screen.getByRole("button", { name: /خلاصهٔ گفتگو.*قدیمی/ }),
+  ).toBeTruthy();
+});
+
+it("never replaces edited text with a newer summary", () => {
+  const { run, update } = showSummary(written);
+  edit("navy case");
+  const newer = {
+    ...written,
+    id: "s2",
+    text: { ...written.text, details: "from the model" },
+  };
+  update({ ...newer, status: "generating" });
+  expect(screen.getByText("navy case")).toBeTruthy();
+  update(newer);
+  expect(screen.getByText("navy case")).toBeTruthy();
+  expect(screen.queryByText("from the model")).toBeNull();
+  expect(button("تأیید")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "ادامه با متن من" }));
+  expect(details().value).toBe("navy case");
+  fireEvent.click(screen.getByRole("button", { name: "تأیید" }));
+  expect(run).toHaveBeenCalledWith(
+    expect.objectContaining({ summary: "s2", text: edited }),
+  );
+});
+
+it("shows the newer summary when the operator drops the edits", () => {
+  const { update } = showSummary(written);
+  edit("navy case");
+  const text = { ...written.text, details: "from the model" };
+  update({ ...written, id: "s2", text });
+  fireEvent.click(screen.getByRole("button", { name: "مشاهدهٔ خلاصهٔ جدید" }));
+  expect(details().value).toBe("from the model");
+});
+
+it("sends the operator back to the chat when the model fails", () => {
+  showSummary({ ...written, status: "failed" });
+  expect(screen.getByText(/از روی گفتگو ادامه دهید/)).toBeTruthy();
+  expect(button("تهیهٔ خلاصهٔ جدید")).toBeTruthy();
+});
+
+it("keeps showing the approved summary when a newer one fails", () => {
+  const lastApproved: ChatSummary = {
+    ...written,
+    id: "s0",
+    text: edited,
+    status: "approved",
+    stale: true,
+  };
+  const failed = { ...written, status: "failed" as const, lastApproved };
+  const { update } = showSummary(failed);
+  const approved = within(
+    screen.getByRole("region", { name: "آخرین خلاصهٔ تأییدشده" }),
+  );
+  expect(approved.getByText("navy case")).toBeTruthy();
+  expect(approved.getByText("قدیمی")).toBeTruthy();
+  update({ ...written, lastApproved });
+  expect(screen.queryByText("آخرین خلاصهٔ تأییدشده")).toBeNull();
+  expect(details().value).toBe("black case");
+});
+
+it("only shows the summary of a closed case", () => {
+  showSummary(written, { status: "closed" });
+  expect(screen.getByText("black case")).toBeTruthy();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(button("تأیید")).toBeNull();
+  expect(button("تهیهٔ خلاصهٔ جدید")).toBeNull();
 });
 
 it("shows the three newest notes and the rest in a window", () => {

@@ -1,4 +1,5 @@
 import type {
+  ChatSummary,
   EventType,
   Kind,
   Message,
@@ -40,6 +41,38 @@ export type CaseDetail = CaseSummary & {
     created_at: string;
   }[];
 };
+type SummaryVersion = {
+  id: string;
+  status: ChatSummary["status"];
+  is_outdated: boolean;
+  item_details: string | null;
+  open_points: string | null;
+  next_question: string | null;
+  reviewed_by: Person | null;
+  reviewed_at: string | null;
+};
+export type ServerSummary = SummaryVersion & {
+  last_approved: SummaryVersion | null;
+};
+
+const toVersion = (s: SummaryVersion): ChatSummary => ({
+  id: s.id,
+  status: s.status,
+  stale: s.is_outdated,
+  text: {
+    details: s.item_details ?? "",
+    points: s.open_points ?? "",
+    question: s.next_question ?? "",
+  },
+  reviewer: s.reviewed_by?.full_name,
+  reviewedAt: s.reviewed_at ?? undefined,
+});
+
+export const toSummary = (s: ServerSummary): ChatSummary => ({
+  ...toVersion(s),
+  lastApproved: s.last_approved ? toVersion(s.last_approved) : undefined,
+});
+
 export function toStaffCase(c: CaseDetail): StaffCase {
   const { vehicle } = c.trip;
   return {

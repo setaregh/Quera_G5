@@ -91,7 +91,6 @@ export function Support(props: SupportProps) {
                     key={ticket.id}
                     c={ticket}
                     run={run}
-                    missing={props.missing?.includes("summaries")}
                     error={actionError}
                   />
                 }
