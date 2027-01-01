@@ -14,7 +14,13 @@ from app.core.passwords import verify_password
 from app.models import LoginSession, User
 from app.modules.auth.limits import LoginLimiter
 from app.modules.auth.schemas import LoginRequest, TokenResponse, UserResponse
-from app.modules.auth.tokens import ACCESS_LIFETIME, invalid_session, issue_token, verify_token
+from app.modules.auth.tokens import (
+    ACCESS_LIFETIME,
+    SessionClaims,
+    invalid_session,
+    issue_token,
+    verify_token,
+)
 
 # A valid, unused Argon2id hash keeps unknown accounts on the password verification path.
 _DUMMY_HASH = (
@@ -84,24 +90,34 @@ async def login(
     return TokenResponse(access_token=token, expires_in=int(ACCESS_LIFETIME.total_seconds()))
 
 
-async def authenticate(session: AsyncSession, token: str, secret: SecretStr) -> UserResponse:
-    claims = verify_token(token, secret)
+async def authenticate(session: AsyncSession, claims: SessionClaims) -> UserResponse:
     async with session.begin():
-        user = await session.scalar(
-            select(User)
-            .join(LoginSession, LoginSession.user_id == User.id)
-            .where(
-                User.id == claims.user_id,
-                User.role == claims.role,
-                User.is_active.is_(True),
-                LoginSession.id == claims.session_id,
-                LoginSession.revoked_at.is_(None),
-                LoginSession.expires_at > func.now(),
-            )
+        return await require_session(session, claims)
+
+
+async def require_session(
+    session: AsyncSession, claims: SessionClaims, *, lock_session: bool = False
+) -> UserResponse:
+    """Check the live account and token's session inside the caller's transaction."""
+    query = (
+        select(User)
+        .join(LoginSession, LoginSession.user_id == User.id)
+        .where(
+            User.id == claims.user_id,
+            User.role == claims.role,
+            User.is_active.is_(True),
+            LoginSession.id == claims.session_id,
+            LoginSession.revoked_at.is_(None),
+            LoginSession.expires_at > func.clock_timestamp(),
         )
-        if user is None:
-            raise invalid_session()
-        return UserResponse.model_validate(user)
+    )
+    if lock_session:
+        # The web role can lock login_sessions but has no UPDATE rights on users.
+        query = query.with_for_update(read=True, of=LoginSession)
+    user = await session.scalar(query)
+    if user is None:
+        raise invalid_session()
+    return UserResponse.model_validate(user)
 
 
 async def logout(session: AsyncSession, token: str, secret: SecretStr) -> None:

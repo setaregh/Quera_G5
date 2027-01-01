@@ -10,7 +10,7 @@ from app.db.enums import UserRole
 from app.dependencies import SessionDep, SettingsDep
 from app.modules.auth import service
 from app.modules.auth.schemas import UserResponse
-from app.modules.auth.tokens import invalid_session
+from app.modules.auth.tokens import SessionClaims, invalid_session, verify_token
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -26,10 +26,16 @@ def bearer_token(
 BearerToken = Annotated[str, Depends(bearer_token)]
 
 
-async def current_user(
-    token: BearerToken, session: SessionDep, settings: SettingsDep
-) -> UserResponse:
-    return await service.authenticate(session, token, settings.jwt_secret)
+def verified_claims(token: BearerToken, settings: SettingsDep) -> SessionClaims:
+    """Share the verified token identity across dependencies on this request."""
+    return verify_token(token, settings.jwt_secret)
+
+
+VerifiedClaims = Annotated[SessionClaims, Depends(verified_claims)]
+
+
+async def current_user(claims: VerifiedClaims, session: SessionDep) -> UserResponse:
+    return await service.authenticate(session, claims)
 
 
 CurrentUser = Annotated[UserResponse, Depends(current_user)]
