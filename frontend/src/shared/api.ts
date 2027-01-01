@@ -18,6 +18,10 @@ export class HttpError extends Error {
     login = false,
   ) {
     const messages: Record<string, string> = {
+      vehicle_not_found: "خودرو پیدا نشد. دوباره پلاک را انتخاب کنید.",
+      trip_not_found: "این سفر در دسترس نیست.",
+      client_report_id_conflict:
+        "این شناسه برای گزارش دیگری استفاده شده است. ثبت قبلی را بررسی کنید.",
       item_already_reserved: "این وسیله قبلاً رزرو شده است.",
       reservation_ended: "این رزرو پایان یافته است.",
       item_changed: "مشخصات وسیله تغییر کرده است.",

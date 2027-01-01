@@ -16,10 +16,12 @@ import {
 import { SignIn } from "../features/auth/SignIn";
 import { Workspace } from "./layout/Workspace";
 import type { Workflow } from "../shared/workflow";
+import { passengerWorkflow } from "../features/trips/passenger-api";
 import { supportWorkflow } from "../features/operator/support/support-api";
 
 const workflows: Partial<Record<Session["user"]["role"], Workflow>> = {
   operator: supportWorkflow,
+  passenger: passengerWorkflow,
 };
 
 export function App({ gateway }: { gateway?: Workflow }) {
