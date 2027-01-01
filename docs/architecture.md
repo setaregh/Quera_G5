@@ -41,7 +41,7 @@ flowchart LR
 | `modules/operator_requests/` | A passenger asks for an operator | Built |
 | `modules/reservations/` | Reserving, cancelling and delivering an item | Built |
 | `modules/chat/` | The [passenger's chat](chat.md): messages, and the assistant's streamed replies | Built |
-| AI summaries for the support panel | | Not built yet |
+| `modules/summaries/` | [Summaries of a chat](support-panel.md#summaries) for operators | Built |
 | `frontend/` | The pages | Not built yet |
 
 Each part uses only parts below it: features use `db` and `core`, `db` uses `core`, and `core` uses

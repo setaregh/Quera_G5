@@ -115,6 +115,7 @@ class WebSettings(CommonSettings):
     ai_base_url: str = Field(default="https://openrouter.ai/api/v1", pattern=r"^https?://")
     ai_api_key: SecretStr = SecretStr("")
     ai_model: str = ""
+    ai_disable_thinking: bool = False
 
     @model_validator(mode="after")
     def require_model_when_live(self) -> Self:

@@ -37,7 +37,9 @@ def chunk(text: str | None, finish_reason: str | None = None) -> str:
     return f"data: {json.dumps({'choices': [choice]})}\n\n"
 
 
-async def ask(answer: httpx.Response | Exception) -> tuple[str, list[httpx.Request]]:
+async def ask(
+    answer: httpx.Response | Exception, *, disable_thinking: bool = False
+) -> tuple[str, list[httpx.Request]]:
     requests: list[httpx.Request] = []
 
     def provider(request: httpx.Request) -> httpx.Response:
@@ -47,7 +49,11 @@ async def ask(answer: httpx.Response | Exception) -> tuple[str, list[httpx.Reque
         return answer
 
     model = OpenAICompatibleModel(
-        "https://ai.test/v1/", "the key", "small-model", httpx.MockTransport(provider)
+        "https://ai.test/v1/",
+        "the key",
+        "small-model",
+        disable_thinking=disable_thinking,
+        transport=httpx.MockTransport(provider),
     )
     return "".join([piece async for piece in model.stream(QUESTION)]), requests
 
@@ -74,6 +80,14 @@ async def test_provider_receives_the_chat_and_its_pieces_are_joined() -> None:
     assert request.headers["authorization"] == "Bearer the key"
     sent = json.loads(request.content)
     assert (sent["model"], sent["stream"], sent["messages"]) == ("small-model", True, QUESTION)
+
+
+async def test_thinking_is_turned_off_only_where_the_provider_knows_it() -> None:
+    answer = chunk("Hi", "stop")
+    _, (plain,) = await ask(httpx.Response(200, text=answer))
+    _, (without,) = await ask(httpx.Response(200, text=answer), disable_thinking=True)
+    assert "thinking" not in json.loads(plain.content)
+    assert json.loads(without.content)["thinking"] == {"type": "disabled"}
 
 
 @pytest.mark.parametrize(

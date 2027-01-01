@@ -61,6 +61,7 @@ through the web application cannot reach those passwords.
 | `AI_BASE_URL` | No | OpenRouter | The address of any provider with the OpenAI chat API |
 | `AI_API_KEY` | If live | | |
 | `AI_MODEL` | If live | | The name of the model at that provider |
+| `AI_DISABLE_THINKING` | No | `false` | `true` for models that think before they answer, such as DeepSeek V4.1 |
 
 ### Workers and connections
 

@@ -10,7 +10,8 @@ from pydantic import BaseModel, ValidationError
 
 from app.core.config import AssistantMode, WebSettings
 
-MAX_ANSWER_TOKENS = 400
+# Far more than two sentences need, because some models think first and that counts too.
+MAX_ANSWER_TOKENS = 2000
 _TIMEOUT = httpx.Timeout(20, connect=10)
 
 
@@ -73,11 +74,14 @@ class OpenAICompatibleModel:
         base_url: str,
         api_key: str,
         name: str,
+        *,
+        disable_thinking: bool = False,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._url = f"{base_url.rstrip('/')}/chat/completions"
         self._headers = {"Authorization": f"Bearer {api_key}"}
         self._name = name
+        self._options = {"thinking": {"type": "disabled"}} if disable_thinking else {}
         self._transport = transport
 
     async def stream(self, messages: Sequence[ModelMessage]) -> AsyncIterator[str]:
@@ -86,6 +90,7 @@ class OpenAICompatibleModel:
             "messages": list(messages),
             "max_tokens": MAX_ANSWER_TOKENS,
             "stream": True,
+            **self._options,
         }
         try:
             async with (
@@ -129,5 +134,8 @@ def create_model(settings: WebSettings) -> ChatModel:
     if settings.ai_mode is AssistantMode.MOCK:
         return MockModel()
     return OpenAICompatibleModel(
-        settings.ai_base_url, settings.ai_api_key.get_secret_value(), settings.ai_model
+        settings.ai_base_url,
+        settings.ai_api_key.get_secret_value(),
+        settings.ai_model,
+        disable_thinking=settings.ai_disable_thinking,
     )

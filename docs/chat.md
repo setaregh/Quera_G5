@@ -80,3 +80,15 @@ too, with the number of requests in the chat. Tokens are estimated as in the cou
 `AI_MODE=mock` is the default. It sends one piece per second for four seconds and needs no internet or key.
 For a real model, set `AI_MODE=live`, `AI_BASE_URL`, `AI_API_KEY` and `AI_MODEL` in `.env`. Any provider with the
 OpenAI chat API works, such as OpenRouter or Liara.
+
+Our key is for AvalAI:
+
+```text
+AI_MODE=live
+AI_BASE_URL=https://api.avalai.ir/v1
+AI_API_KEY=<the key of the team, never in git>
+AI_MODEL=deepseek-v4.1-flash
+AI_DISABLE_THINKING=true
+```
+
+`uv run python -m scripts.try_model` asks the model for one reply and one summary, to check these values.

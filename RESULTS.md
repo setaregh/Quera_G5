@@ -49,6 +49,7 @@ must guarantee. The owner of each module adds the API test and its output here.
 | Error during a delivery (p. 12) | An error undoes a whole transaction, shown with another change | Not tested |
 | Lost answer after a delivery (p. 12) | A repeated click adds one event | Not tested |
 | Late answer in the panel (p. 11) | Nothing | Backend only: `test_only_the_new_operator_may_answer_after_a_hand_off`. The browser test needs the frontend. |
+| Correction during a summary (p. 8) | Nothing | `test_message_during_the_summary_makes_it_outdated` and `test_long_chat_keeps_the_strap_and_the_corrected_colour` |
 | Four chats at once | Overloaded workers stay within the planned connections, without a model | `test_panel_works_while_four_chats_are_answered` |
 
 ## What the foundation tests cover
