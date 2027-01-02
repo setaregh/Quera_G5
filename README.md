@@ -163,15 +163,15 @@ What happens when an operator confirms a delivery. Every box is a file and a fun
 
 ```mermaid
 flowchart TD
-  A["inventory/ReservationDetails.tsx · ReservationDetails"] --> B["app/hooks/useWorkspace.ts · run<br/>one action ID per click, reused on a retry"]
-  B --> C["support/support-api.ts · supportWorkflow.execute"]
+  A["features/inventory/components/ReservationDetails.tsx"] --> B["hooks/useAction.ts · run<br/>one action ID per click, reused on a retry"]
+  B --> C["features/inventory/api/reservation-api.ts · changeReservation"]
   C -->|"POST /cases/{id}/reservations/{id}/deliver"| D["reservations/router.py · deliver<br/>CurrentOperator checks the token"]
   D --> E["reservations/service.py · deliver<br/>opens one transaction"]
   E --> F["db/locks.py · lock_case, lock_items, lock_reservation"]
   F --> G["db/history.py · find_event<br/>already delivered: return the first result"]
   G --> H["Check the operator and the active reservation<br/>deliver it, cancel the other ones, close the case"]
   H --> I["db/history.py · record_event<br/>history and message to the passenger"]
-  I -->|"commit, or nothing is saved"| J["useInventory.ts and useWorkspace.ts · refresh<br/>both operators see it within two seconds"]
+  I -->|"commit, or nothing is saved"| J["useItem.ts and useCase.ts · React Query<br/>both operators see it within two seconds"]
 ```
 
 An error in any step undoes all of them
