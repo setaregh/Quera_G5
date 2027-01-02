@@ -8,6 +8,7 @@ import stat
 import sys
 import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -74,6 +75,8 @@ async def filled(records: Records, admin_settings: AdminSettings) -> Records:
     await records.run(summary_id=await records.summary(case))
     note = {"case_id": case, "author_id": await records.user(), "client_note_id": uuid.uuid4()}
     await records.insert("internal_notes", {**note, "content": "Called the driver"})
+    login = {"user_id": await records.user(), "expires_at": datetime.now(UTC) + timedelta(hours=1)}
+    await records.insert("login_sessions", login)
     return records
 
 
