@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { MessagesSquare } from "lucide-react";
+import { go, goBack, useAddress } from "../../shared/address";
 import {
   errorText,
   HttpError,
@@ -10,27 +11,25 @@ import {
 import type { CaseView, Run, Snapshot, Ticket } from "../../shared/workflow";
 import { EmptyState, InlineAlert, SplitView } from "../../design-system";
 import { Chat } from "../cases/Chat";
-import { PassengerList, type PassengerTab } from "./PassengerList";
+import { UnopenedCase } from "../cases/UnopenedCase";
+import { PassengerList } from "./PassengerList";
+import { placeHref, placeOf, type PassengerPlace } from "./passenger-place";
 import { ReportForm } from "./ReportForm";
 
 export function Trips({
   session,
   data,
   view,
-  changeView,
   current,
   actionError,
-  open,
   run,
   expire,
 }: {
   session: Session;
   data?: Extract<Snapshot, { role: "passenger" }>;
   view: CaseView;
-  changeView: (view: CaseView) => void;
   current?: Ticket;
   actionError: string;
-  open: (id: string) => void;
   run: Run;
   expire: () => void;
 }) {
@@ -38,8 +37,8 @@ export function Trips({
   const [trips, set] = useState<Trip[]>();
   const [error, fail] = useState("");
   const [attempt, retry] = useState(0);
-  const [tab, changeTab] = useState<PassengerTab>("cases");
-  const [reportTripId, setReportTripId] = useState("");
+  const place = placeOf(useAddress());
+  const { openCase, reportTrip: reportTripId } = place;
   const [lastOpened, setLastOpened] = useState("");
   const reportId = useId();
   const closedReport = useRef("");
@@ -60,10 +59,8 @@ export function Trips({
       active = false;
     };
   }, [attempt, session, expire]);
-  if (current && current.id !== lastOpened) setLastOpened(current.id);
-  const reportTrip = current
-    ? undefined
-    : trips?.find((trip) => trip.id === reportTripId);
+  if (openCase && openCase !== lastOpened) setLastOpened(openCase);
+  const reportTrip = trips?.find((trip) => trip.id === reportTripId);
 
   useLayoutEffect(() => {
     if (reportTripId || !closedReport.current) return;
@@ -73,29 +70,18 @@ export function Trips({
     closedReport.current = "";
   }, [reportTripId]);
 
-  function openCase(id: string) {
-    setReportTripId("");
-    open(id);
-  }
-  function openReport(tripId: string) {
-    open("");
-    setReportTripId(tripId);
-  }
+  const move = (next: Partial<PassengerPlace>, replace = false) =>
+    go(placeHref({ ...place, ...next }), { replace });
+  const back = () =>
+    goBack(placeHref({ ...place, openCase: "", reportTrip: "" }));
   function closeReport() {
     closedReport.current = reportTripId;
-    open("");
-    setReportTripId("");
-  }
-  function showNewCase() {
-    setReportTripId("");
-    changeTab("cases");
-    changeView({ ...view, page: 1 });
-    retry((n) => n + 1);
+    back();
   }
 
   return (
     <SplitView
-      showDetail={Boolean(current || reportTrip)}
+      showDetail={Boolean(openCase || reportTrip)}
       list={
         <PassengerList
           session={session}
@@ -105,16 +91,17 @@ export function Trips({
           list={data?.list}
           error={error}
           retry={() => retry((n) => n + 1)}
-          tab={tab}
-          changeTab={changeTab}
+          place={place}
+          move={move}
           view={view}
-          changeView={changeView}
-          selected={current?.id ?? ""}
+          selected={openCase}
           returnTo={lastOpened}
-          openCase={openCase}
+          openCase={(id) => move({ openCase: id, reportTrip: "" })}
           reportTripId={reportTrip?.id ?? ""}
           reportId={reportId}
-          openReport={openReport}
+          openReport={(trip) =>
+            move({ tab: "trips", reportTrip: trip, openCase: "" })
+          }
           closeReport={closeReport}
         />
       }
@@ -133,7 +120,7 @@ export function Trips({
             disabled={!data}
             run={run}
             close={closeReport}
-            onSaved={showNewCase}
+            onSaved={() => retry((n) => n + 1)}
           />
         )}
       </div>
@@ -145,11 +132,14 @@ export function Trips({
             user={user}
             run={run}
             docked
-            back={() => open("")}
+            back={back}
           />
         </div>
       )}
-      {!current && !reportTrip && (
+      {openCase && !current && (
+        <UnopenedCase missing={data?.missing === openCase} back={back} />
+      )}
+      {!openCase && !reportTrip && (
         <EmptyState
           Icon={MessagesSquare}
           title="چیزی در ماشین جا گذاشته‌اید؟"

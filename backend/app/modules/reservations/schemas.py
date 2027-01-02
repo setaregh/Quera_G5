@@ -11,6 +11,9 @@ class ReserveRequest(RequestSchema):
     item_id: uuid.UUID
     reserve_reason: str = Field(min_length=1, max_length=2000)
     client_action_id: uuid.UUID
+    last_seen_message_id: uuid.UUID | None = Field(
+        default=None, description="The passenger's newest message on the operator's screen."
+    )
 
     @field_validator("reserve_reason")
     @classmethod

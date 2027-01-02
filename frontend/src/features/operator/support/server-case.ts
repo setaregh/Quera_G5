@@ -33,6 +33,13 @@ export type CaseDetail = CaseSummary & {
     created_at: string;
   }[];
   notes: { author: Person; content: string; created_at: string }[];
+  reservations: {
+    status: "active" | "delivered";
+    item: {
+      id: string;
+      reports: { tracking_code: string; item_type: Kind }[];
+    };
+  }[];
   events: {
     event_type: EventType;
     actor: Person;
@@ -103,6 +110,12 @@ export function toStaffCase(c: CaseDetail): StaffCase {
       author: n.author.full_name,
       text: n.content,
       at: n.created_at,
+    })),
+    held: c.reservations.map(({ status, item }) => ({
+      status,
+      item: item.id,
+      codes: item.reports.map((r) => r.tracking_code),
+      kind: item.reports[0].item_type,
     })),
     history: c.events.map((e) => ({
       type: e.event_type,

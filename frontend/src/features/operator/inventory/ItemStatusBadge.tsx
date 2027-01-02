@@ -1,11 +1,23 @@
 import { StatusBadge } from "../../../design-system";
-import { availability, type Item } from "../../../shared/workflow";
+import { availability } from "../../../shared/workflow";
+import type { FoundItem } from "./item";
 
-export function ItemStatusBadge({ status }: { status: Item["status"] }) {
-  const tone = {
-    free: "neutral",
-    reserved: "info",
-    delivered: "success",
-  } as const;
-  return <StatusBadge tone={tone[status]}>{availability[status]}</StatusBadge>;
+const tones = {
+  free: "neutral",
+  reserved: "warning",
+  delivered: "success",
+} as const;
+
+export function ItemStatusBadge({
+  status,
+  small,
+}: {
+  status: FoundItem["status"];
+  small?: boolean;
+}) {
+  return (
+    <StatusBadge tone={tones[status]} small={small}>
+      {availability[status]}
+    </StatusBadge>
+  );
 }

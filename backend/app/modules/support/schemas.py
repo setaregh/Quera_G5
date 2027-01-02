@@ -12,6 +12,7 @@ from app.db.enums import (
     EventType,
     ItemType,
     MessageStatus,
+    ReservationStatus,
     SenderType,
 )
 
@@ -117,9 +118,30 @@ class CaseEventResponse(ResponseSchema):
     created_at: datetime
 
 
+class ReservedReportResponse(ResponseSchema):
+    tracking_code: str
+    item_type: ItemType
+    description: str
+
+
+class ReservedItemResponse(ResponseSchema):
+    id: uuid.UUID
+    reports: list[ReservedReportResponse]
+
+
+class CaseReservationResponse(ResponseSchema):
+    id: uuid.UUID
+    status: ReservationStatus
+    item: ReservedItemResponse
+    reserve_reason: str
+    reserved_by: PersonResponse
+    reserved_at: datetime
+
+
 class CaseDetailResponse(CaseSummaryResponse):
     close_outcome: CloseOutcome | None
     close_reason: str | None
     messages: list[ChatMessageResponse]
     notes: list[NoteResponse]
     events: list[CaseEventResponse]
+    reservations: list[CaseReservationResponse]

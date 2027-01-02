@@ -6,6 +6,7 @@ import type { OperatorPanelProps } from "../types";
 import { CaseActions } from "./CaseActions";
 import { CaseFacts } from "./CaseFacts";
 import { CaseHistory } from "./CaseHistory";
+import { CaseItems } from "./CaseItems";
 import { CaseNotes } from "./CaseNotes";
 
 export function CaseDetails({
@@ -14,7 +15,12 @@ export function CaseDetails({
   run,
   data,
   actionError,
-}: OperatorPanelProps & { c: StaffCase; actionError: string }) {
+  openItem,
+}: OperatorPanelProps & {
+  c: StaffCase;
+  actionError: string;
+  openItem: (id: string) => void;
+}) {
   const headingId = useId();
   const ref = { ticket: c.id, version: c.version };
   return (
@@ -46,6 +52,7 @@ export function CaseDetails({
               error={actionError}
             />
           )}
+          {c.held.length > 0 && <CaseItems held={c.held} openItem={openItem} />}
           <hr className="border-line" />
           <CaseNotes c={c} user={user} run={run} />
           <hr className="border-line" />

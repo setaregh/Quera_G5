@@ -25,7 +25,18 @@ export class HttpError extends Error {
         "این شناسه برای گزارش دیگری استفاده شده است. ثبت قبلی را بررسی کنید.",
       item_already_reserved: "این وسیله قبلاً رزرو شده است.",
       reservation_ended: "این رزرو پایان یافته است.",
-      item_changed: "مشخصات وسیله تغییر کرده است.",
+      item_changed: "وسیله در این فاصله تغییر کرده است. دوباره بررسی کنید.",
+      item_merged:
+        "این وسیله با گزارش دیگری یکی شده است. صفحهٔ به‌روز آن را ببینید.",
+      both_items_reserved:
+        "هر دو وسیله رزرو شده‌اند. اول یکی از دو رزرو باید لغو شود.",
+      same_item: "این کد از قبل برای همین وسیله ثبت شده است.",
+      new_passenger_message:
+        "مسافر پیام جدیدی فرستاده است. آن را بخوانید و دوباره رزرو کنید.",
+      case_not_open: "این پرونده در حال پیگیری نیست.",
+      item_not_found: "این وسیله پیدا نشد.",
+      report_not_found: "این گزارش پیدا نشد.",
+      reservation_not_found: "این رزرو پیدا نشد.",
       case_closed: "پرونده بسته شده است.",
       case_already_accepted: "کارشناس دیگری این پرونده را قبول کرده است.",
       case_not_waiting: "مسافر هنوز درخواست کارشناس نداده است.",
@@ -144,5 +155,7 @@ export function savedSession(): Session | undefined {
     return undefined;
   }
 }
+export const isNotFound = (e: unknown) =>
+  e instanceof HttpError && (e.status === 404 || e.status === 422);
 export const errorText = (e: unknown) =>
   e instanceof HttpError ? e.message : "ارتباط قطع شد. دوباره تلاش کنید.";

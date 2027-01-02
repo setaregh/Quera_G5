@@ -62,6 +62,8 @@ async def _previous(
     if row is None:
         return None
     report, mark_matches = row
+    if report.updated_at > report.created_at:
+        return RegistrationReceipt.model_validate(report)
     if not mark_matches or (
         report.vehicle_id,
         report.item_type,

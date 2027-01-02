@@ -13,6 +13,7 @@ import {
   saveSession,
   type Session,
 } from "../shared/api";
+import { go } from "../shared/address";
 import { SignIn } from "../features/auth/SignIn";
 import { Workspace } from "./layout/Workspace";
 import type { Workflow } from "../shared/workflow";
@@ -65,6 +66,7 @@ export function App({ gateway }: { gateway?: Workflow }) {
 
   async function signOut(token: string) {
     setSession(undefined);
+    go("/", { replace: true });
     setNotice("");
     setBusy(true);
     try {

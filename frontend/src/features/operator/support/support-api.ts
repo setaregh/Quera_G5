@@ -1,5 +1,6 @@
 import {
   HttpError,
+  isNotFound,
   request,
   requestPage,
   type Session,
@@ -13,6 +14,7 @@ import {
   type StaffCase,
   type Workflow,
 } from "../../../shared/workflow";
+import { changeItem } from "../inventory/inventory-api";
 import { isOlder } from "../../cases/isOlder";
 import {
   toStaffCase,
@@ -28,7 +30,7 @@ type Store = {
   summaries: Map<string, { read: number; summary: ChatSummary | null }>;
   staff?: Person[];
   reads: number;
-  newest?: { read: number; list: CasePage; open: string };
+  newest?: { read: number; list: CasePage; open: string; missing: string };
   loading: Map<string, Promise<void>>;
   active: number;
   waiting: (() => void)[];
@@ -131,7 +133,14 @@ async function listCases(token: string, view: CaseView, page: number) {
 async function listLastFilledPage(token: string, view: CaseView) {
   let found = await listCases(token, view, view.page);
   while (!found.summaries.length && found.page > 1)
-    found = await listCases(token, view, found.page - 1);
+    found = await listCases(
+      token,
+      view,
+      Math.max(
+        Math.min(found.page - 1, Math.ceil(found.total / CASES_PER_PAGE)),
+        1,
+      ),
+    );
   return found;
 }
 
@@ -168,47 +177,89 @@ function loadCase(store: Store, token: string, id: string, version?: number) {
 }
 
 function requestFor(action: Action, id: string): [string, object] {
+  if (!("ticket" in action)) throw new HttpError(501, "not_connected");
+  const inPanel = `support/cases/${action.ticket}`;
+  const reservations = `cases/${action.ticket}/reservations`;
+  const click = { client_action_id: id };
   switch (action.type) {
     case "accept":
-      return ["accept", { client_action_id: id }];
+      return [`${inPanel}/accept`, click];
     case "handoff":
-      return ["hand-off", { client_action_id: id, to_operator_id: action.to }];
+      return [`${inPanel}/hand-off`, { ...click, to_operator_id: action.to }];
     case "close":
-      return ["close", { client_action_id: id, reason: action.text }];
+      return [`${inPanel}/close`, { ...click, reason: action.text }];
     case "note":
-      return ["notes", { client_note_id: id, content: action.text }];
+      return [`${inPanel}/notes`, { client_note_id: id, content: action.text }];
     case "send":
-      return ["replies", { client_message_id: id, content: action.text }];
+      return [
+        `${inPanel}/replies`,
+        { client_message_id: id, content: action.text },
+      ];
+    case "reserve":
+      return [
+        reservations,
+        {
+          ...click,
+          item_id: action.item,
+          reserve_reason: action.reason,
+          last_seen_message_id: action.seen,
+        },
+      ];
+    case "cancel":
+      return [
+        `${reservations}/${action.reservation}/cancel`,
+        { ...click, reason: action.reason },
+      ];
+    case "deliver":
+      return [`${reservations}/${action.reservation}/deliver`, click];
     default:
       throw new HttpError(501, "not_connected");
   }
 }
 
+const isHolding = ({ held }: StaffCase) =>
+  held.some(({ status }) => status === "active");
+
 export const supportWorkflow: Workflow = {
-  missing: ["items"],
   async read(session, view, open) {
     const store = storeOf(session);
     const read = ++store.reads;
+    let missing = "";
+    const unlessMissing = (load: Promise<void>) =>
+      load.catch((error) => {
+        if (!isNotFound(error)) throw error;
+        missing = open;
+      });
     const [{ summaries, page, more, total }, staff] = await Promise.all([
       listLastFilledPage(session.token, view),
       store.staff ?? request<Person[]>("support/operators", session.token),
-      open && loadSummary(store, session.token, open, read),
+      open && unlessMissing(loadSummary(store, session.token, open, read)),
     ]);
     store.staff = staff;
     const changed = summaries.filter(({ id, version }) => {
       const known = store.cases.get(id);
-      return !known || known.version < version || isStreaming(known);
+      return (
+        !known ||
+        known.version < version ||
+        isStreaming(known) ||
+        (id === open && isHolding(known))
+      );
     });
     const ids = summaries.map(({ id }) => id);
     const loads = changed.map(({ id, version }) =>
       loadCase(store, session.token, id, version),
     );
     if (open && !ids.includes(open))
-      loads.push(loadCase(store, session.token, open));
+      loads.push(unlessMissing(loadCase(store, session.token, open)));
     await Promise.all(loads);
     if (!store.newest || store.newest.read < read)
-      store.newest = { read, list: { view, page, ids, more, total }, open };
-    const { list, open: opened } = store.newest;
+      store.newest = {
+        read,
+        list: { view, page, ids, more, total },
+        open,
+        missing,
+      };
+    const { list, open: opened, missing: notFound } = store.newest;
     const shown = new Set(opened ? [...list.ids, opened] : list.ids);
     return {
       role: "operator",
@@ -219,28 +270,17 @@ export const supportWorkflow: Workflow = {
         return { ...found, summary: store.summaries.get(id)?.summary };
       }),
       list,
-      items: [],
+      missing: notFound,
       staff: staff.map((p) => ({ id: p.id, name: p.full_name })),
     };
   },
   async execute(session, action, id) {
-    if (action.type === "report" && !action.item && action.vehicleId) {
-      const report = action.report;
-      const receipt = await request<{ tracking_code: string }>(
-        "driver-reports",
-        session.token,
-        {
-          client_report_id: id,
-          vehicle_id: action.vehicleId,
-          item_type: report.kind,
-          description: report.description.trim(),
-          found_place: report.place.trim(),
-          found_at: report.found,
-          private_mark: report.mark.trim() || null,
-        },
-      );
-      return { reportCode: receipt.tracking_code };
-    }
+    if (
+      action.type === "report" ||
+      action.type === "edit" ||
+      action.type === "merge"
+    )
+      return changeItem(session.token, action, id);
     if (
       action.type === "summarize" ||
       action.type === "approve" ||
@@ -250,12 +290,7 @@ export const supportWorkflow: Workflow = {
       return {};
     }
     const [path, body] = requestFor(action, id);
-    if (!("ticket" in action)) throw new HttpError(501, "not_connected");
-    await request(
-      `support/cases/${action.ticket}/${path}`,
-      session.token,
-      body,
-    );
+    await request(path, session.token, body);
     return {};
   },
 };

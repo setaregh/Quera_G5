@@ -16,11 +16,14 @@ Request:
 {
   "item_id": "<uuid>",
   "reserve_reason": "The passenger confirmed the identifying mark.",
+  "last_seen_message_id": "<uuid>",
   "client_action_id": "<uuid>"
 }
 ```
 
 `reserve_reason` must contain non-whitespace text and may be up to 2000 characters. `client_action_id` identifies the operator action in case history.
+
+`last_seen_message_id` is optional. It is the newest passenger message on the operator's screen. If the passenger has written since, the answer is `409 new_passenger_message` and nothing is reserved.
 
 A successful request returns `201 Created` and a reservation response. It creates an active reservation, records a `reserved` case event with the reason, and adds a generic system message for the passenger. The reason is not included in that message.
 
@@ -55,7 +58,13 @@ Request:
 {"client_action_id":"<uuid>"}
 ```
 
-A successful request returns `200 OK`. In one transaction it marks the reservation delivered, stores the operator and end time, closes the case with outcome `delivered`, records `delivered` and `closed` case events, and adds a generic delivery message. It does not accept recipient verification fields or a delivery note.
+A successful request returns `200 OK`. In one transaction it marks the reservation delivered, stores the operator and end time, closes the case with outcome `delivered`, records `delivered` and `closed` case events, and adds a generic delivery message. If other items are still reserved for the case, the same transaction cancels those reservations, so the items are free again. It does not accept recipient verification fields or a delivery note.
+
+## Repeated requests
+
+Send the same `client_action_id` and body again when no answer arrived. The server finds the earlier event, changes nothing and returns that reservation with the same status code as the first time. This also works after the case was closed or handed off, and a repeated cancellation never touches the next reservation of the item. The same ID with a different body, case or reservation receives `409 duplicate_request`. A new click needs a new ID.
+
+The reservation is returned in its current state. If it was cancelled after it was made, a repeated reserve request shows it as cancelled.
 
 ## Reservation response
 
@@ -101,5 +110,5 @@ Cancellation and delivery update the reservation and append their case history i
 - `401 Unauthorized`: missing or invalid bearer token.
 - `403 Forbidden`: the operator is not assigned to the case.
 - `404 Not Found`: case, item, or case reservation does not exist.
-- `409 Conflict`: case is not open for reserve or deliver, item is merged or already held, reservation has ended, or a concurrent request won.
+- `409 Conflict`: the action ID was used for another request, case is not open for reserve or deliver, item is merged or already held, reservation has ended, or a concurrent request won.
 - `422 Unprocessable Entity`: missing IDs, blank reasons, or invalid request fields.

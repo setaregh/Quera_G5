@@ -5,13 +5,14 @@ tested.
 
 | | |
 |---|---|
-| Commit | `95726c6` |
-| Date | 2026-12-28 |
+| Commit | Branch `feat/found-items`, on top of `cb5eccc` |
+| Date | 2027-01-02. The foundation and the checks by hand ran on 2026-12-28 at `95726c6`. |
 | Versions | Python 3.13.16, PostgreSQL 18.7 (Docker), FastAPI 0.169.1, SQLAlchemy 2.0.59, asyncpg 0.32.0 |
 | Machine | macOS on Apple silicon, from a new clone with an empty database, following only the README |
 
-**Summary:** the backend foundation passes all 400 tests. No feature exists yet, so none of the six main
-scenarios from the brief has been tested through the API.
+**Summary:** all 604 backend tests and all 131 frontend tests pass. The six main scenarios of the brief, merging
+and a full path from a new report to its delivery are tested through the API. The real AI provider is not
+tested yet.
 
 ## Run the tests
 
@@ -27,15 +28,14 @@ Expected: no finding from the first three checks, and no failed test. Actual out
 
 ```text
 All checks passed!
-96 files already formatted
-Success: no issues found in 77 source files
-400 passed in 29.25s
+173 files already formatted
+Success: no issues found in 148 source files
+604 passed
 ```
 
 ## The six main scenarios
 
-The brief asks for these through the API (p. 13). The foundation covers only the part that the database
-must guarantee. The owner of each module adds the API test and its output here.
+The brief asks for these through the API (p. 13). The middle column is what the database guarantees by itself.
 
 | Scenario | Already tested in the database | Through the API |
 |---|---|---|
@@ -43,14 +43,57 @@ must guarantee. The owner of each module adds the API test and its output here.
 | 2. Repeated message | The same ID is saved once, also when sent twice at the same moment | `test_repeated_message_is_saved_once_and_reaches_the_model_once` |
 | 3. Two operators | The second operator waits, and then sees who was first | `test_two_operators_accept_at_once_and_only_one_may_answer` |
 | 4. Slow model | A late answer cannot replace an interrupted reply | `test_reply_goes_on_until_an_operator_accepts` |
-| 5. Reservations at the same time | One of two transactions is refused | Not tested |
-| 6. Repeated cancellation | The second reservation stays active | Not tested |
-| Merging reports (p. 10) | All three codes, the old page, and two reserved items | Not tested |
-| Error during a delivery (p. 12) | An error undoes a whole transaction, shown with another change | Not tested |
-| Lost answer after a delivery (p. 12) | A repeated click adds one event | Not tested |
-| Late answer in the panel (p. 11) | Nothing | Backend only: `test_only_the_new_operator_may_answer_after_a_hand_off`. The browser test needs the frontend. |
+| 5. Reservations at the same time | One of two transactions is refused | `test_two_operators_reserve_one_item_at_once` |
+| 6. Repeated cancellation | The second reservation stays active | `test_repeated_cancel_keeps_the_next_reservation` |
+| Merging reports (p. 10) | All three codes, the old page, and two reserved items | `test_merged_codes_lead_to_one_item_and_one_reservation` and `test_two_reserved_items_merge_only_after_one_is_cancelled` |
+| Error during a delivery (p. 12) | An error undoes a whole transaction, shown with another change | `test_error_in_the_middle_of_a_delivery_changes_nothing` |
+| Lost answer after a delivery (p. 12) | A repeated click adds one event | `test_repeated_delivery_is_saved_once` |
+| Late answer in the panel (p. 11) | Nothing | `test_only_the_new_operator_may_answer_after_a_hand_off`, and [in the browser](#support-panel-against-the-real-backend) |
 | Correction during a summary (p. 8) | Nothing | `test_message_during_the_summary_makes_it_outdated` and `test_long_chat_keeps_the_strap_and_the_corrected_colour` |
 | Four chats at once | Overloaded workers stay within the planned connections, without a model | `test_panel_works_while_four_chats_are_answered` |
+
+### Steps, expected and real result
+
+Every test signs in over HTTP, sends real requests and then reads the saved rows on a second connection. Only
+the model is replaced.
+
+| Scenario | Steps | Expected | Result |
+|---|---|---|---|
+| 1. Access | A passenger opens another passenger's chat and every route of the panel, and tries to accept a case | 403 or 404, nothing changes | As expected |
+| 2. Repeated message | Send a message, send it again with the same ID | One message, one call of the model | As expected |
+| 3. Two operators | Both accept one case at the same moment, then both answer | One 200 and one 409. Only the owner's answer is saved. | As expected |
+| 4. Slow model | The passenger asks for an operator during a reply, and the operator accepts | The reply goes on until the operator accepts, then it is `interrupted` and gets no more text | As expected |
+| 5. Reservations at once | Two operators reserve one item for two cases at the same moment | One 201 and one 409. The other case stays open. | As expected |
+| 6. Repeated cancellation | Reserve, cancel, reserve for the next case, send the old cancellation again | The second reservation stays active, one cancellation in the history | As expected |
+| One item reserved, then merged | Reserve F-71 for C-14, merge it with F-82, reserve from the old page of F-82 | F-71 and F-82 open one item, reserved for C-14. The old page gets 409. F-93 is separate and free. | As expected |
+| Both items reserved | Reserve both, merge, cancel one, merge again | 409 `both_items_reserved` and two separate items, then one item with the reservation that is left | As expected |
+| Error during a delivery | The database fails after the first write | Reservation active, case open, no event and no message | As expected |
+| Lost answer | Deliver, then send the same click again | One delivery, one event, one message | As expected |
+| New message before a reservation | The passenger writes after the operator opened the page | 409 `new_passenger_message`, then 201 once the page was loaded again | As expected |
+| New data, from report to delivery | Report a lost wallet, ask for an operator, accept, register the driver's call, open the match, reserve, deliver | The case is closed, the item is delivered, the passenger is told and never sees the private mark | As expected |
+
+Output of `uv run pytest -v` for these tests:
+
+```text
+tests/db/test_items_api.py::test_merged_codes_lead_to_one_item_and_one_reservation PASSED
+tests/db/test_items_api.py::test_two_reserved_items_merge_only_after_one_is_cancelled PASSED
+tests/db/test_items_api.py::test_item_is_reserved_only_after_the_newest_message_was_seen PASSED
+tests/db/test_items_api.py::test_delivery_frees_the_other_item_of_the_case PASSED
+tests/db/test_items_api.py::test_new_report_goes_all_the_way_to_delivery PASSED
+tests/db/test_reservation_requests.py::test_two_operators_reserve_one_item_at_once PASSED
+tests/db/test_reservation_requests.py::test_repeated_cancel_keeps_the_next_reservation PASSED
+tests/db/test_reservation_requests.py::test_repeated_delivery_is_saved_once PASSED
+tests/db/test_reservation_requests.py::test_error_in_the_middle_of_a_delivery_changes_nothing PASSED
+tests/db/test_support.py::test_passenger_can_neither_read_nor_change_anything PASSED
+tests/db/test_support.py::test_two_operators_accept_at_once_and_only_one_may_answer PASSED
+tests/db/test_support.py::test_only_the_new_operator_may_answer_after_a_hand_off PASSED
+tests/db/test_chat.py::test_repeated_message_is_saved_once_and_reaches_the_model_once PASSED
+tests/db/test_chat.py::test_nobody_else_can_use_the_chat PASSED
+tests/db/test_chat.py::test_reply_goes_on_until_an_operator_accepts PASSED
+tests/db/test_chat.py::test_panel_works_while_four_chats_are_answered PASSED
+tests/db/test_summaries.py::test_message_during_the_summary_makes_it_outdated PASSED
+17 passed, 105 deselected in 8.31s
+```
 
 ## What the foundation tests cover
 
@@ -118,8 +161,7 @@ the other 375 passed three times in a row.
 ## Not tested
 
 - **A second computer.** So far, everything ran on one.
-- **End-to-end workflows and the real AI provider.** See [browser checks](#browser-checks). In the tests for AI runs, a
-  small stand-in takes the place of the real worker.
+- **The real AI provider.** Everything so far ran with `AI_MODE=mock`.
 - **A real rolling restart** with old and new processes together. The number of connections was tested
   with simulated workers.
 - **Production.** Encryption to the database, backups on a schedule and backups on another machine are
@@ -199,27 +241,69 @@ appeared once, and the passenger received the operator reply without the private
 - From the repository root, pytest -q tests/db/test_chat.py tests/test_chat_model.py
   passed 42 tests against the isolated test database.
 
-### Pending integration checks
+### Found items, reservation and delivery in the browser
 
-Use the results above and the API coverage table to track the remaining browser checks. For the six core
-pytest cases use HTTP requests, mock only the model, and verify committed rows from another
-connection. For races start the second request before the first returns.
+Run on 2 January 2027 on macOS with `AI_MODE=mock` and the development database. The passenger's steps were sent
+to the API. `Items.test.tsx` covers the same page with 14 tests, and the whole frontend suite passes 131.
 
-| Exercise | Required observation |
+| Step | Observed |
 | --- | --- |
-| Read another passenger's case, request notes and try accepting | No disclosure or mutation |
-| Send same message ID twice, then new ID | Two messages and two model calls |
-| Two operators accept, then both send | One owner and only that owner's reply |
-| Escalate during stream and accept | Ordered messages, incomplete response marked, no later chunks |
-| Reserve one item from two cases concurrently | One active reservation, other case still open |
-| Cancel, reserve for next case, replay old cancellation | Second reservation active, one cancellation event |
-| Merge F-71 and F-82 with one reservation, retry old view | Same item and history, stale write rejected, F-93 independent |
-| Merge with two active reservations | Blocked until one is cancelled |
-| Fail before delivery commit | Reservation active, case open, no delivery event or message |
-| Drop delivery acknowledgement and retry | One delivery, closed case, one event and one message |
-| Hold first browser response for 3 s, hand off in another browser | Record actual response order and both panels. Within 2 s show new owner, preserve old draft, reject old owner via API |
-| Cut model and backend separately after chunk two | Report survives, partial reply visible, retry and escalation available |
-| Correct color while generating summary | Flag old result, retain strap and corrected color in 180-token budget, exclude internal data |
+| A passenger reports a brown bag and asks for an operator. Sara accepts C-259. | In progress, owner Sara |
+| Sara registers the driver's call with car, type, place, day and a private mark | F-103, and C-259 is the first similar case: same car, same type, close to the ride, shared words |
+| The passenger writes "there was a key ring inside" while the reservation window is open | The window shows the message and blocks the button until Sara confirms having read it |
+| Sara reserves. Amir registers the same bag as F-104. Sara merges the two. | Both codes open one reserved item |
+| Amir reserves from the old page of F-104 | 409 `item_merged` |
+| Sara records the delivery | Item delivered, C-259 closed, the passenger is told, no private mark in the chat |
+| Amir keeps F-106 open while Sara reserves and delivers it | Shown in Amir's panel after 0.35 s and 0.27 s, without buttons to cancel or deliver |
+| The page at 375 px | One column, nothing wider than the screen, no error in the console |
+
+### Addresses and pages of the lists
+
+Run on 2 January 2027 on macOS with the development database. 49 waiting, 36 own and 33 closed cases were read in
+pages of 20, and 76 cases of a passenger in pages of 10. No case was missing or came twice. The server refuses
+a page of more than 100 with 422.
+
+| Step | Observed |
+| --- | --- |
+| Open the seventh case on page 2 of "my cases", then go back with the button and with the browser | Page 2, same scroll position, and the same row has the focus |
+| Open an item, then its similar case, then go back | The same item |
+| Open a case from a trip, then go back | The list of trips, with the same trip open |
+| Start a report or a correction, then cancel | The page it was started from |
+| Open the link of a trip list without a login | The same list, after the login |
+| Open the link of an unknown case | "This case was not found", with a button to the list |
+
+### From the delivered ZIP
+
+Run on 2 January 2027 on macOS. The ZIP held the files of the repository, without `.env`, `.venv` and
+`node_modules`. Following the README, it was set up in a new folder with an empty database and
+`AI_MODE=mock`, and the frontend was built with Node.js 22.14.0 and pnpm 12.29.0.
+
+| Step | Observed |
+| --- | --- |
+| Migrations, test data, reset | All four accounts sign in, two trips for each passenger |
+| Reserve F-71 for C-14, merge with F-82, reserve F-82 for C-15 | 201, 200, 409 `item_merged`. F-93 stays free. |
+| Deliver twice with one ID | 200 twice, C-14 closed, C-15 still open |
+| Four chats at once, and a note on C-20 after 1.3 s | Note saved in 0.04 s, all four replies complete after 4.3 s |
+
+### Integration checks
+
+What each check must show, and the test that covers it.
+
+| Exercise | Required observation | Covered by |
+| --- | --- | --- |
+| Read another passenger's case, request notes and try accepting | No disclosure or mutation | `test_nobody_else_can_use_the_chat`, `test_passenger_can_neither_read_nor_change_anything` |
+| Send same message ID twice, then new ID | Two messages and two model calls | `test_repeated_message_is_saved_once_and_reaches_the_model_once` |
+| Two operators accept, then both send | One owner and only that owner's reply | `test_two_operators_accept_at_once_and_only_one_may_answer` |
+| Escalate during stream and accept | Ordered messages, incomplete response marked, no later chunks | `test_reply_goes_on_until_an_operator_accepts` |
+| Reserve one item from two cases concurrently | One active reservation, other case still open | `test_two_operators_reserve_one_item_at_once` |
+| Cancel, reserve for next case, replay old cancellation | Second reservation active, one cancellation event | `test_repeated_cancel_keeps_the_next_reservation` |
+| Merge F-71 and F-82 with one reservation, retry old view | Same item and history, stale write rejected, F-93 independent | `test_merged_codes_lead_to_one_item_and_one_reservation` |
+| Merge with two active reservations | Blocked until one is cancelled | `test_two_reserved_items_merge_only_after_one_is_cancelled` |
+| Fail before delivery commit | Reservation active, case open, no delivery event or message | `test_error_in_the_middle_of_a_delivery_changes_nothing` |
+| Drop delivery acknowledgement and retry | One delivery, closed case, one event and one message | `test_repeated_delivery_is_saved_once` |
+| Hold first browser response for 3 s, hand off in another browser | Record actual response order and both panels. Within 2 s show new owner, preserve old draft, reject old owner via API | [Support panel against the real backend](#support-panel-against-the-real-backend) |
+| Cut model and backend separately after chunk two | Report survives, partial reply visible, retry and escalation available | `test_report_survives_a_failed_model_and_can_be_answered_again`, `test_next_server_ends_the_replies_of_a_killed_one` |
+| Correct color while generating summary | Flag old result, retain strap and corrected color in 180-token budget, exclude internal data | `test_message_during_the_summary_makes_it_outdated`, `test_long_chat_keeps_the_strap_and_the_corrected_colour` |
 
 Start C-16 through C-19 together. After the first chunk, open C-20 and save one note
 before the streams finish. Reopen and verify one note and no messages crossing cases.

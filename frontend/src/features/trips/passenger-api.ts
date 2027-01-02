@@ -1,4 +1,4 @@
-import { HttpError, request, type Session } from "../../shared/api";
+import { HttpError, isNotFound, request, type Session } from "../../shared/api";
 import type {
   Action,
   CaseView,
@@ -25,6 +25,7 @@ type Store = {
     cases: PassengerCase[];
     more: boolean;
     open: string;
+    missing: string;
   };
   chats: Map<string, Ticket>;
 };
@@ -47,7 +48,7 @@ function keepNewest(store: Store, next: Ticket) {
 
 function snapshotOf({ newest, chats }: Store): Snapshot {
   if (!newest) return { role: "passenger", revision: ++revision, cases: [] };
-  const { view, cases, more, open } = newest;
+  const { view, cases, more, open, missing } = newest;
   const opened = chats.get(open);
   const listed = cases.map((c) => {
     const chat = chats.get(c.id);
@@ -60,6 +61,7 @@ function snapshotOf({ newest, chats }: Store): Snapshot {
     role: "passenger",
     revision: ++revision,
     cases: opened && !ids.includes(open) ? [...listed, opened] : listed,
+    missing,
     list: { view, page: view.page, ids, more },
   };
 }
@@ -82,7 +84,14 @@ export async function listTripCases(
 }
 
 async function loadChat(store: Store, token: string, id: string) {
-  keepNewest(store, toChat(await request<PassengerChat>(`cases/${id}`, token)));
+  try {
+    const chat = await request<PassengerChat>(`cases/${id}`, token);
+    keepNewest(store, toChat(chat));
+    return "";
+  } catch (error) {
+    if (isNotFound(error)) return id;
+    throw error;
+  }
 }
 
 const askAssistant = (token: string, id: string) =>
@@ -111,12 +120,12 @@ export const passengerWorkflow: Workflow = {
   async read(session, view, open) {
     const store = storeOf(session);
     const read = ++store.reads;
-    const [cases] = await Promise.all([
+    const [cases, missing] = await Promise.all([
       listCases(session.token, {
         limit: PASSENGER_CASES_PER_PAGE + 1,
         offset: (view.page - 1) * PASSENGER_CASES_PER_PAGE,
       }),
-      open && loadChat(store, session.token, open),
+      open ? loadChat(store, session.token, open) : "",
     ]);
     if (!store.newest || store.newest.read < read)
       store.newest = {
@@ -125,6 +134,7 @@ export const passengerWorkflow: Workflow = {
         cases: cases.slice(0, PASSENGER_CASES_PER_PAGE),
         more: cases.length > PASSENGER_CASES_PER_PAGE,
         open,
+        missing,
       };
     return snapshotOf(store);
   },

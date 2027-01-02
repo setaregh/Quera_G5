@@ -1,13 +1,17 @@
 import { useRef } from "react";
 import { Search, X } from "lucide-react";
-import { Input } from "../../../design-system";
+import { Input } from "./Controls";
 
-const LONGEST_CODE = 20;
-
-export function CaseSearch({
+export function SearchInput({
+  label,
+  placeholder,
+  maxLength,
   value,
   change,
 }: {
+  label: string;
+  placeholder: string;
+  maxLength: number;
   value: string;
   change: (value: string) => void;
 }) {
@@ -25,9 +29,9 @@ export function CaseSearch({
         ref={input}
         type="search"
         dir="rtl"
-        aria-label="جست‌وجوی پرونده"
-        maxLength={LONGEST_CODE}
-        placeholder="جست‌وجو با کد پیگیری"
+        aria-label={label}
+        maxLength={maxLength}
+        placeholder={placeholder}
         value={value}
         onChange={(event) => change(event.target.value)}
       />

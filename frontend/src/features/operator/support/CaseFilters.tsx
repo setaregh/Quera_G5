@@ -1,13 +1,17 @@
-import { FilterBar, SegmentedControl, Select } from "../../../design-system";
+import {
+  FilterBar,
+  SearchInput,
+  SegmentedControl,
+  Select,
+} from "../../../design-system";
 import { Options } from "../../../shared/components/Options";
-import type { CaseView, Queue } from "../../../shared/workflow";
-import { CaseSearch } from "./CaseSearch";
+import { queues, type CaseView, type Queue } from "../../../shared/workflow";
 
-const queues: { value: Queue; label: string }[] = [
-  { value: "waiting", label: "منتظر کارشناس" },
-  { value: "mine", label: "پرونده‌های من" },
-  { value: "closed", label: "بسته‌شده" },
-];
+const LONGEST_CODE = 20;
+const queueOptions = Object.entries(queues).map(([value, label]) => ({
+  value: value as Queue,
+  label,
+}));
 
 export function CaseFilters({
   view,
@@ -20,12 +24,18 @@ export function CaseFilters({
     <>
       <SegmentedControl
         label="صف پرونده"
-        options={queues}
+        options={queueOptions}
         value={view.queue}
         change={(queue) => change({ queue })}
       />
       <FilterBar label="جست‌وجو در پرونده‌ها">
-        <CaseSearch value={view.code} change={(code) => change({ code })} />
+        <SearchInput
+          label="جست‌وجوی پرونده"
+          placeholder="جست‌وجو با کد پیگیری"
+          maxLength={LONGEST_CODE}
+          value={view.code}
+          change={(code) => change({ code })}
+        />
         <Select
           small
           aria-label="نوع وسیله"

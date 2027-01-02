@@ -62,6 +62,12 @@ export type ChatSummary = {
   reviewedAt?: string;
   lastApproved?: ChatSummary;
 };
+export type HeldItem = {
+  item: string;
+  codes: string[];
+  kind: Kind;
+  status: "active" | "delivered";
+};
 export type StaffCase = Ticket & {
   passenger: string;
   vehicle: { name: string; plate: string; driver: string };
@@ -74,24 +80,16 @@ export type StaffCase = Ticket & {
     reason?: string;
     at: string;
   }[];
+  held: HeldItem[];
   summary?: ChatSummary | null;
 };
-export type Report = {
-  code: string;
+export type ReportFields = {
   vehicle: string;
   kind: Kind;
   place: string;
   found: string;
   mark: string;
   description: string;
-};
-export type Item = {
-  id: string;
-  reports: Report[];
-  version: number;
-  status: keyof typeof availability;
-  reservation?: { id: string; ticket: string };
-  matches: { ticket: string; why: string }[];
 };
 export type Queue = "waiting" | "mine" | "closed";
 export type CaseView = {
@@ -108,6 +106,11 @@ export type CasePage = {
   total: number;
 };
 export const CASES_PER_PAGE = 20;
+export const queues: Record<Queue, string> = {
+  waiting: "منتظر کارشناس",
+  mine: "پرونده‌های من",
+  closed: "بسته‌شده",
+};
 export const firstView: CaseView = {
   queue: "waiting",
   code: "",
@@ -115,12 +118,11 @@ export const firstView: CaseView = {
   page: 1,
 };
 // UI projections only. Adapters must map actual server contracts when available.
-export type Snapshot = { revision: number } & (
+export type Snapshot = { revision: number; missing?: string } & (
   | {
       role: "operator";
       cases: StaffCase[];
       list?: CasePage;
-      items: Item[];
       staff: Staff[];
     }
   | { role: "passenger"; cases: Ticket[]; list?: Omit<CasePage, "total"> }
@@ -135,28 +137,25 @@ export type Action =
       | { type: "stop" | "retry"; message: string }
       | { type: "approve"; summary: string; text: SummaryText }
       | { type: "reject"; summary: string }
-      | { type: "reserve"; item: string; itemVersion: number; reason: string }
-      | { type: "deliver" | "cancel"; reservation: string; reason: string }
     ))
-  | {
-      type: "report";
-      vehicleId?: string;
-      report: Report;
-      item?: string;
-      version?: number;
-    }
-  | { type: "merge"; item: string; other: string; version: number };
+  | ({ ticket: string } & (
+      | { type: "reserve"; item: string; reason: string; seen: string }
+      | { type: "cancel"; reservation: string; reason: string }
+      | { type: "deliver"; reservation: string }
+    ))
+  | { type: "report"; fields: ReportFields }
+  | { type: "edit"; report: string; itemVersion: number; fields: ReportFields }
+  | { type: "merge"; item: string; other: string };
+export type Reported = { code: string; item: string };
 export type Run = (action: Action) => Promise<boolean>;
 
-export type Section = "items";
 export interface Workflow {
-  missing?: Section[];
   read(session: Session, view: CaseView, open: string): Promise<Snapshot>;
   execute(
     session: Session,
     action: Action,
     id: string,
-  ): Promise<{ ticket?: string; reportCode?: string; replyError?: unknown }>;
+  ): Promise<{ ticket?: string; reported?: Reported; replyError?: unknown }>;
   stream?(
     session: Session,
     ticket: string,

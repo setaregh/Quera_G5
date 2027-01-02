@@ -1,8 +1,17 @@
-# FPFA-22 · Driver report registration
+# Found items and driver reports
 
-Owner: Alex.zareee. Both routes require an active operator's bearer token. Use
+Owner: Alex.zareee. All routes require an active operator's bearer token. Use
 [authentication](authentication.md) and send JSON. No passenger case or trip is required.
-These routes do not create vehicles, edit reports, match cases, merge items or reserve them.
+To reserve an item, see [Reservations](reservations.md).
+
+| Route under `/api/v1` | Does |
+|---|---|
+| `GET /vehicles` | Finds a vehicle by its plate |
+| `POST /driver-reports` | Registers a call |
+| `POST /driver-reports/{report id}/edit` | Corrects a report |
+| `GET /items` | Lists the found items |
+| `GET /items/{id}` | One item with its reports, reservations and similar cases |
+| `POST /items/{id}/merge` | Makes one item of two |
 
 ## Select an existing vehicle
 
@@ -54,12 +63,12 @@ version and operator identity) are rejected. Both IDs must be UUIDs. Use the sha
 ItemType values: earbuds, phone, bag, wallet, keys, glasses, clothing, documents, other.
 Description and location must have text after trimming. Text cannot contain NUL.
 Use an ISO 8601 timestamp with T and Z or an explicit offset. The server converts to UTC.
-No report text length cap or future-time cutoff was specified, so neither is imposed.
+A time in the future answers 422, with five minutes of tolerance for clocks that differ. There is no
+length limit for the texts.
 
 Omitting private_mark, null and whitespace-only text all store NULL. Other marks are
-trimmed. The current UI requires a mark. Confirm optionality against bootcamp acceptance
-criteria and align the form with the agreed policy. Never send a mark to chat, a model,
-analytics or logs. There is no mark retrieval route in this feature.
+trimmed. The form marks the field as optional too. Never send a mark to chat, a model,
+analytics or logs. Only `GET /items/{id}` and the answers to an edit or a merge contain it.
 
 ### Receipt (201 for both the first call and an identical retry)
 
@@ -75,20 +84,57 @@ analytics or logs. There is no mark retrieval route in this feature.
 
 The report ID identifies the call. original_item_id stays fixed through merges.
 Show the tracking code and refresh the operator workspace after acknowledgement.
-The receipt is insufficient to reconstruct current inventory or a merged item's identity.
+Use it with `GET /items/{id}`: after a merge, that route answers with the item that is left.
 
 ## Frontend adapter and retries
 
 Map Workflow.execute's id to client_report_id. Map kind, place, found, description and
 mark to item_type, found_place, found_at, description and private_mark. Send the selected
 vehicle UUID as vehicle_id. Use the already converted timestamp. Do not submit the
-display label, an empty code or an edit action to this route.
+display label, an empty code or an edit action to this route. A retry also returns the receipt
+after the report was corrected. It does not compare the details then.
 
 Keep the same request ID, account and payload through timeouts and uncertain failures.
 After a conflict, reconcile the previous submission before starting a genuinely new call.
 An intentional new call gets a new UUID even for identical details. An ID reused by
-another operator is independent. The frontend adapter, inventory refresh and browser
-integration remain separate work.
+another operator is independent.
+
+## List and open items
+
+`GET /items` shows the newest first. Add `tracking_code` (`F-71`, `71` or `۷۱`), `vehicle` (any part of
+plate, model and color), `item_type`, `status` (`free`, `reserved` or `delivered`), `limit` and `offset` as
+needed. The `X-Total-Count` header counts the items on all pages. Merged items are left out, and each of
+their codes finds the item that is left. The list never contains a private mark.
+
+`GET /items/{id}` adds the private marks, the current reservation, the cancelled ones and `matches`: open
+cases whose ride used the same car and began before the item was found. Cases of the same type come first,
+then those that share more words with the report, then those whose ride ended closest to the time. Each one
+says why in `reasons`:
+
+| Reason | Meaning |
+|---|---|
+| `same_vehicle` | The ride used the car of a report. Always true. |
+| `same_type` | Passenger and driver chose the same type |
+| `same_day` | Found within 24 hours after the ride |
+| `shared_words` | The words in `shared_words` are in both descriptions |
+
+At most 20 cases are returned. They are suggestions: the operator decides and writes the reason. An item
+without a match stays in the list, and a later case appears on its page.
+
+## Correct a report
+
+Send all fields of the report again with `item_version`, the `version` of the item on the screen. If
+somebody changed the item meanwhile, the answer is 409 `item_changed` and nothing is saved. Sending the
+same correction twice is safe. The answer is the item with its new matches.
+
+## Merge two reports of one object
+
+`POST /items/{id}/merge` with `other_item_id` and `client_action_id`. Afterwards, both codes lead to one
+item with one status and the history of both. A merge cannot be undone.
+
+- **If one item is reserved or delivered, that one is left.** Otherwise it is the one in the path.
+- **If both are,** the answer is 409 `both_items_reserved`. Cancel one reservation first.
+- **An old page cannot reserve a merged item.** The reservation answers 409 `item_merged`.
 
 ## Transaction and privacy
 
@@ -134,16 +180,15 @@ and the optional mark. The database compares the mark through get_private_marks 
 current item, scoped to the report and active operator. Only the comparison result is
 loaded. A merge changes the current item link and leaves the receipt intact.
 
-**Before enabling edits:** the schema stores current field values only. A later edit
-would change the comparison and could reject an original retry or accept the edited
-payload. Agree on immutable submission evidence and access rules with the database
-owner before adding edits. No schema or grant changes are included here.
+**After a correction,** the original text is no longer stored, so a retry cannot be compared with it. The
+same operator and `client_report_id` then return the receipt (`updated_at` is later than `created_at`).
+A merge keeps `updated_at`, so an uncorrected report is still compared.
 
-### Proposal for the database owner before edits
+### Proposal: keep evidence of the original text
 
 The composite unique constraint and original_item_id preserve request identity and
 item lineage. Neither records original content. There is no approved immutable
-payload store. The following is a proposal only.
+payload store. The following is a proposal only and is not built.
 
 1. Add nullable registration_digest (32 bytes), registration_format and key_id to
    driver_reports in a new migration. Require all three together or all NULL for
@@ -171,7 +216,7 @@ payload store. The following is a proposal only.
    Missing keys or unsupported versions must fail closed with an operational 503.
    Rotation cannot re-sign edited data. Plan key backup, recovery and compromise
    handling with operations before rollout.
-6. Before enabling edits, backfill only provably unedited records in a controlled
+6. Backfill only provably unedited records in a controlled
    owner-approved job using authorized mark access. Never guess original data.
    Keep unverifiable legacy rows ineligible for editing until the team agrees on
    a replay policy. Enforce evidence for new rows after all writers are upgraded.
