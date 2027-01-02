@@ -1,6 +1,7 @@
 import { Component, type ReactNode } from "react";
 import { TriangleAlert } from "lucide-react";
-import { Button, EmptyState } from "../design-system";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/EmptyState";
 
 export class ErrorBoundary extends Component<
   { children: ReactNode },

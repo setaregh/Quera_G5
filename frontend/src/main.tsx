@@ -2,9 +2,9 @@ import { createRoot } from "react-dom/client";
 import "@fontsource/vazirmatn/arabic-400.css";
 import "@fontsource/vazirmatn/arabic-500.css";
 import "@fontsource/vazirmatn/arabic-700.css";
-import "./design-system/tailwind.css";
-import { App } from "./app/App";
-import { ErrorBoundary } from "./app/ErrorBoundary";
+import "./styles/tailwind.css";
+import { App } from "@/app/App";
+import { ErrorBoundary } from "@/app/ErrorBoundary";
 createRoot(document.getElementById("root")!).render(
   <ErrorBoundary>
     <App />
