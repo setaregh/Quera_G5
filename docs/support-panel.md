@@ -6,7 +6,7 @@ answers 403 to a passenger. The fields are listed at `/docs` when the backend ru
 | Route under `/api/v1` | Does | Who |
 |---|---|---|
 | `GET /support/cases` | One list, see below | Every operator |
-| `GET /support/cases/{id}` | The trip, chat, notes and history of a case | Every operator |
+| `GET /support/cases/{id}` | The trip, chat, notes, history and reserved items of a case | Every operator |
 | `GET /support/operators` | The colleagues a case can be handed to | Every operator |
 | `POST /support/cases/{id}/accept` | Makes the operator responsible for a waiting case | Every operator |
 | `POST /support/cases/{id}/hand-off` | Makes a colleague responsible | The responsible operator |

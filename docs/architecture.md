@@ -42,7 +42,8 @@ flowchart LR
 | `modules/reservations/` | Reserving, cancelling and delivering an item | Built |
 | `modules/chat/` | The [passenger's chat](chat.md): messages, and the assistant's streamed replies | Built |
 | `modules/summaries/` | [Summaries of a chat](support-panel.md#summaries) for operators | Built |
-| `frontend/` | The pages | Not built yet |
+| `modules/items/` | [Found items](driver-reports.md): driver reports, similar cases, corrections and merging | Built |
+| `frontend/` | The pages of passengers and operators | Built |
 
 Each part uses only parts below it: features use `db` and `core`, `db` uses `core`, and `core` uses
 neither. Scripts and migrations use `db` and `core` as well.
@@ -59,8 +60,8 @@ neither. Scripts and migrations use `db` and `core` as well.
 7. **If the answer gets lost,** the browser repeats the request with the same ID. The service finds the
    first result and returns it again.
 
-The brief asks for this path for "record delivery" in the main README, with the real names of modules and
-functions. The owner of the reservations module can add it when that module exists.
+The [delivery path](../README.md#delivery-path) shows this for "record delivery", with the real names of
+modules and functions.
 
 ## Where a rule belongs
 
