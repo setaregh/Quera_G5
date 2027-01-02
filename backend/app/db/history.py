@@ -1,7 +1,11 @@
 """Adds to the permanent history of a case, and tells the passenger about it."""
 
+import uuid
+
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import ConflictError
 from app.db.enums import EventType, MessageStatus, SenderType
 from app.models import Case, CaseEvent, Message
 
@@ -37,3 +41,21 @@ async def record_event(
             )
         )
         await session.flush()
+
+
+async def find_event(
+    session: AsyncSession, actor_id: uuid.UUID, action_id: uuid.UUID, event_type: EventType
+) -> CaseEvent | None:
+    event: CaseEvent | None = await session.scalar(
+        select(CaseEvent).where(
+            CaseEvent.actor_id == actor_id,
+            CaseEvent.client_action_id == action_id,
+            CaseEvent.event_type == event_type,
+        )
+    )
+    return event
+
+
+def require_same_request(is_same: bool) -> None:
+    if not is_same:
+        raise ConflictError("duplicate_request", "This ID was already used for another request.")
