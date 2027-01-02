@@ -1,13 +1,9 @@
 import { useEffect, useId, useState } from "react";
-import { Field, Input, Button } from "../../../design-system";
+import { Car, Check } from "lucide-react";
+import { Button, Field, Input } from "../../../design-system";
 import { HttpError, errorText, request } from "../../../shared/api";
+import { vehicleName, type Vehicle } from "./item";
 
-export type Vehicle = {
-  id: string;
-  plate: string;
-  model: string;
-  color: string;
-};
 export type Lookup = { token: string; expire: () => void };
 
 export function VehicleLookup({
@@ -20,7 +16,7 @@ export function VehicleLookup({
   select: (vehicle?: Vehicle) => void;
 }) {
   const listId = useId();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(selected?.plate ?? "");
   const [results, setResults] = useState<Vehicle[]>([]);
   const [status, setStatus] = useState("");
   const [active, setActive] = useState(-1);
@@ -66,10 +62,10 @@ export function VehicleLookup({
     setQuery(vehicle.plate);
     setResults([]);
     setActive(-1);
-    setStatus(vehicle.model + " · " + vehicle.color);
+    setStatus("");
   }
   return (
-    <div>
+    <div className="relative">
       <Field label="ماشین و پلاک">
         <Input
           role="combobox"
@@ -115,10 +111,22 @@ export function VehicleLookup({
           }}
         />
       </Field>
-      <small role="status">{status}</small>
+      <p role="status" className="mt-1 text-sm">
+        {selected ? (
+          <span className="flex items-center gap-1.5 font-medium text-success-text">
+            <Check size={16} aria-hidden="true" />
+            {vehicleName(selected)} انتخاب شد
+          </span>
+        ) : (
+          <span className={failed ? "text-error-text" : "text-muted"}>
+            {status}
+          </span>
+        )}
+      </p>
       {failed && (
         <Button
           variant="soft"
+          size="compact"
           onClick={() => {
             setFailed(false);
             setRetry((n) => n + 1);
@@ -131,6 +139,7 @@ export function VehicleLookup({
         id={listId}
         role="listbox"
         aria-label="خودروهای پیدا شده"
+        className="absolute inset-x-0 top-[4.25rem] z-10 grid max-h-64 gap-1 overflow-y-auto rounded-control border border-line bg-surface p-1.5 shadow-lg scrollbar-soft [&[hidden]]:hidden"
         hidden={!results.length}
       >
         {results.map((v, i) => (
@@ -139,10 +148,16 @@ export function VehicleLookup({
             role="option"
             id={listId + "-" + i}
             aria-selected={active === i}
-            className="cursor-pointer rounded-lg p-2 hover:bg-canvas aria-selected:bg-primary-soft"
+            className="flex cursor-pointer items-center gap-2 rounded-lg p-2 text-sm hover:bg-canvas aria-selected:bg-primary-soft"
             onClick={() => choose(v)}
           >
-            <bdi>{v.plate}</bdi> · {v.model} · {v.color}
+            <Car
+              className="flex-none text-muted"
+              size={16}
+              aria-hidden="true"
+            />
+            <span className="min-w-0 flex-1">{vehicleName(v)}</span>
+            <bdi className="text-muted">{v.plate}</bdi>
           </li>
         ))}
       </ul>

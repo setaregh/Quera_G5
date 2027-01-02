@@ -8,6 +8,7 @@ export { FilterBar } from "./components/FilterBar";
 export { InlineAlert } from "./components/InlineAlert";
 export { ListPanel, ListPanelBody } from "./components/ListPanel";
 export { PageControls } from "./components/PageControls";
+export { SearchInput } from "./components/SearchInput";
 export { SegmentedControl } from "./components/SegmentedControl";
 export { Spinner } from "./components/Spinner";
 export { SplitView } from "./components/SplitView";

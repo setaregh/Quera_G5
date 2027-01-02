@@ -37,6 +37,7 @@ const ticket: StaffCase = {
   ended: at,
   owner: { id: "a", name: "Sara" },
   status: "in_progress",
+  held: [],
   notes: [
     { author: "Sara", text: "first note", at },
     { author: "Amir", text: "second note", at },
@@ -73,6 +74,7 @@ function show(
 ) {
   const run = vi.fn(async () => saved);
   const open = vi.fn();
+  const openItem = vi.fn();
   function Panel() {
     const [view, changeView] = useState(firstView);
     return (
@@ -80,6 +82,7 @@ function show(
         user={sara}
         run={run}
         open={open}
+        openItem={openItem}
         selected={selected}
         view={view}
         changeView={changeView}
@@ -92,14 +95,13 @@ function show(
           revision: 1,
           cases,
           list: fakeCasePage(cases, view, sara.id),
-          items: [],
           staff,
         }}
       />
     );
   }
   render(<Panel />);
-  return { run, open };
+  return { run, open, openItem };
 }
 
 beforeEach(() => {
@@ -112,6 +114,21 @@ beforeEach(() => {
   };
 });
 afterEach(cleanup);
+
+it("shows which item is reserved for the case and opens it", () => {
+  const { openItem } = show("c", [
+    {
+      ...ticket,
+      held: [
+        { item: "i", codes: ["F-71", "F-82"], kind: "bag", status: "active" },
+      ],
+    },
+  ]);
+  expect(screen.getByText("F-71 / F-82")).toBeTruthy();
+  expect(screen.getByText("رزروشده")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "مشاهدهٔ وسیله" }));
+  expect(openItem).toHaveBeenCalledWith("i");
+});
 
 it("names the sender of every message", () => {
   show();

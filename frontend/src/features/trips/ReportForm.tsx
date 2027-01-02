@@ -3,9 +3,9 @@ import { ArrowRight, PackageSearch } from "lucide-react";
 import { Button, Card, Field, TextArea } from "../../design-system";
 import type { Trip } from "../../shared/api";
 import type { Kind, Run } from "../../shared/workflow";
+import { KindPicker } from "../cases/KindPicker";
 import { useDraft } from "../cases/useDraft";
 import { useMessageForm } from "../cases/useMessageForm";
-import { KindPicker } from "./KindPicker";
 import { TripRoute } from "./TripRoute";
 import { TripTime } from "./TripTime";
 

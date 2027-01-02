@@ -75,7 +75,7 @@ it("keeps an edited summary when an old model result arrives", async () => {
   expect((screen.getByText("تأیید") as HTMLButtonElement).disabled).toBe(true);
 });
 import { Chat } from "../features/cases/Chat";
-import { Items } from "../features/operator/inventory/Items";
+import { dayOf } from "../features/operator/inventory/found-time";
 import { Composer } from "../features/cases/Composer";
 import {
   latest,
@@ -107,6 +107,7 @@ const ticket: StaffCase = {
   status: "in_progress",
   notes: [{ author: "Sara", text: "private", at }],
   history: [],
+  held: [],
   messages: [
     {
       id: "m",
@@ -121,7 +122,6 @@ const data: Extract<Snapshot, { role: "operator" }> = {
   role: "operator",
   revision: 1,
   cases: [ticket],
-  items: [],
   staff: [],
 };
 let revision = 0;
@@ -136,6 +136,7 @@ const readFrom =
     };
   };
 beforeEach(() => {
+  window.history.replaceState(null, "", "/");
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true;
   };
@@ -228,7 +229,7 @@ it("names the main views and moves focus when the signed-in view changes", async
   expect(log.querySelector("ol > li time")?.getAttribute("datetime")).toBe(at);
 
   fireEvent.click(screen.getByRole("button", { name: "بازگشت به صف" }));
-  expect(document.activeElement).toBe(caseRow);
+  await waitFor(() => expect(document.activeElement).toBe(caseRow));
   expect(
     screen.getByRole("button", { name: "پرونده‌های من", pressed: true }),
   ).toBeTruthy();
@@ -267,8 +268,8 @@ it("searches the chosen list first, then the other cases, and preserves filters 
   });
   fireEvent.click(row);
   fireEvent.click(screen.getByRole("button", { name: "بازگشت به صف" }));
+  await waitFor(() => expect(document.activeElement).toBe(row));
   expect((search as HTMLInputElement).value).toBe("c-14");
-  expect(document.activeElement).toBe(row);
 
   fireEvent.change(search, { target: { value: "unknown" } });
   expect(await screen.findByText("پرونده‌ای پیدا نشد.")).toBeTruthy();
@@ -299,7 +300,7 @@ it("exposes the passenger report form as a named disclosure", async () => {
     screen.getByRole("form", { name: "ثبت گزارش و شروع گفتگو" }),
   ).toBeTruthy();
   fireEvent.click(toggle);
-  expect(panel?.hidden).toBe(true);
+  await waitFor(() => expect(panel?.hidden).toBe(true));
 });
 
 it("reports a lost item, chats and asks for an operator", async () => {
@@ -322,6 +323,8 @@ it("reports a lost item, chats and asks for an operator", async () => {
   fireEvent.submit(form);
   const heading = await screen.findByRole("heading", { name: /C-101/ });
   await waitFor(() => expect(document.activeElement).toBe(heading));
+  expect(screen.queryByRole("form", { name: /ثبت گزارش/ })).toBeNull();
+  expect(window.location.pathname).toBe("/cases/case-1");
   const opened = within(screen.getByRole("article", { name: /C-101/ }));
   await opened.findByText("Which color?");
 
@@ -339,8 +342,10 @@ it("reports a lost item, chats and asks for an operator", async () => {
   });
   await opened.findByText("Sara", {}, { timeout: 2000 });
   fireEvent.click(screen.getByRole("button", { name: "بازگشت به فهرست" }));
-  expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: /C-101/ }),
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: /C-101/ }),
+    ),
   );
 
   cleanup();
@@ -349,6 +354,12 @@ it("reports a lost item, chats and asks for an operator", async () => {
 });
 
 it("registers the selected vehicle, clears edited selections and replays a lost receipt", async () => {
+  const car = {
+    id: "vehicle-id",
+    plate: "۱۲ب۳۴۵",
+    model: "پژو",
+    color: "سفید",
+  };
   const reports: Record<string, string>[] = [];
   const fetch = vi.fn(async (path: string, init: RequestInit) => {
     if (path.endsWith("/login"))
@@ -356,15 +367,38 @@ it("registers the selected vehicle, clears edited selections and replays a lost 
     if (path.endsWith("/me")) return Response.json(operator);
     if (path.includes("/vehicles?"))
       return Response.json({
-        vehicles: [
-          { id: "vehicle-id", plate: "۱۲ب۳۴۵", model: "پژو", color: "سفید" },
-        ],
+        vehicles: [car],
       });
     if (path.endsWith("/driver-reports")) {
       reports.push(JSON.parse(String(init.body)));
       if (reports.length === 1) throw new TypeError();
-      return Response.json({ tracking_code: "F-101" }, { status: 201 });
+      return Response.json(
+        { tracking_code: "F-101", original_item_id: "item-id" },
+        { status: 201 },
+      );
     }
+    if (path.endsWith("/items/item-id"))
+      return Response.json({
+        id: "item-id",
+        version: 1,
+        status: "free",
+        reservation: null,
+        past_reservations: [],
+        matches: [],
+        reports: [
+          {
+            id: "report-id",
+            tracking_code: "F-101",
+            vehicle: { ...car, driver_name: "Ali" },
+            item_type: "earbuds",
+            description: "کیف",
+            found_place: "صندلی",
+            found_at: at,
+            created_by: { id: "a", full_name: "Sara" },
+            private_mark: "برچسب",
+          },
+        ],
+      });
     return Response.json([]);
   });
   vi.stubGlobal("fetch", fetch);
@@ -383,35 +417,40 @@ it("registers the selected vehicle, clears edited selections and replays a lost 
   expect(fetch.mock.calls.some(([path]) => path.includes("/vehicles?"))).toBe(
     false,
   );
+  const day = dayOf(new Date(Date.now() - 24 * 60 * 60 * 1000));
+  for (const [label, value] of [
+    ["محل پیدا شدن", "صندلی"],
+    ["توضیحات راننده", "کیف"],
+    ["نشانهٔ خصوصی (اختیاری)", "برچسب"],
+    ["روز پیدا شدن", day],
+    ["ساعت پیدا شدن", "11:30"],
+  ]) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
+  expect(save.disabled).toBe(true);
   change("12ب");
   fireEvent.click(await screen.findByRole("option", { name: /پژو/ }));
   expect(save.disabled).toBe(false);
+  expect(screen.getByText("پژو سفید انتخاب شد")).toBeTruthy();
   change("۱۲ب");
   expect(save.disabled).toBe(true);
   await screen.findByRole("option", { name: /پژو/ });
   fireEvent.keyDown(box, { key: "ArrowDown" });
   fireEvent.keyDown(box, { key: "Enter" });
-  for (const [label, value] of [
-    ["محل پیدا شدن", "صندلی"],
-    ["توضیحات راننده", "کیف"],
-    ["نشانهٔ خصوصی", "برچسب"],
-    ["زمان پیدا شدن به وقت تهران", "2027-01-01T11:30"],
-  ]) {
-    fireEvent.change(screen.getByLabelText(label), { target: { value } });
-  }
   fireEvent.click(save);
   await waitFor(() => {
     expect(reports.length).toBe(1);
     expect(save.matches(":disabled")).toBe(false);
   });
   fireEvent.click(save);
-  await screen.findByText("F-101");
+  expect(await screen.findByText(/گزارش راننده ثبت شد/)).toBeTruthy();
+  expect(screen.getByRole("heading", { level: 2, name: /F-101/ })).toBeTruthy();
   expect(reports[0]).toEqual({
     vehicle_id: "vehicle-id",
     client_report_id: expect.any(String),
     item_type: "earbuds",
     description: "کیف",
-    found_at: "2027-01-01T08:00:00.000Z",
+    found_at: `${day}T08:00:00.000Z`,
     found_place: "صندلی",
     private_mark: "برچسب",
   });
@@ -575,54 +614,6 @@ it("reuses the action ID on uncertain acknowledgement, then rotates it", async (
   expect(ids[2]).not.toBe(ids[0]);
   expect(fetch.mock.calls.some(([path]) => path.endsWith("trips"))).toBe(false);
 });
-it("binds cancellation to the active reservation, and searches both report codes", () => {
-  const run = vi.fn();
-  const reports = ["F-71", "F-82"].map((code) => ({
-    code,
-    vehicle: "car",
-    mark: "secret",
-    found: at,
-    place: "seat",
-    description: "blue",
-    kind: ticket.kind,
-  }));
-  render(
-    <Items
-      user={operator}
-      run={run}
-      open={vi.fn()}
-      data={{
-        ...data,
-        items: [
-          {
-            id: "i",
-            reports,
-            status: "reserved",
-            version: 3,
-            matches: [],
-            reservation: { id: "r1", ticket: "c" },
-          },
-        ],
-      }}
-    />,
-  );
-  for (const code of ["F-71", "F-82"]) {
-    fireEvent.change(screen.getByLabelText("کد گزارش"), {
-      target: { value: code },
-    });
-    expect(screen.getByText("F-71 / F-82")).toBeTruthy();
-  }
-  expect((screen.getByText("لغو رزرو") as HTMLButtonElement).disabled).toBe(
-    true,
-  );
-  fireEvent.change(screen.getByLabelText(/دلیل/), {
-    target: { value: "wrong" },
-  });
-  fireEvent.click(screen.getByText("لغو رزرو"));
-  expect(run).toHaveBeenCalledWith(
-    expect.objectContaining({ reservation: "r1", reason: "wrong" }),
-  );
-});
 it("returns to login after an expired read", async () => {
   auth(operator);
   render(
@@ -736,4 +727,125 @@ it("says that a report is saved when the assistant did not start", async () => {
   expect(
     await screen.findByRole("button", { name: "تلاش دوباره" }),
   ).toBeTruthy();
+});
+
+function serveOneItem() {
+  const answer = auth(operator);
+  const item = {
+    id: "i",
+    version: 1,
+    status: "free",
+    reservation: null,
+    past_reservations: [],
+    matches: [
+      {
+        id: "c",
+        tracking_code: "C-14",
+        item_type: "bag",
+        status: "in_progress",
+        assigned_operator: { id: "a", full_name: "Sara" },
+        passenger: { id: "p", full_name: "Niloofar" },
+        vehicle: { id: "v", plate: "12", model: "car", color: "red" },
+        trip_ended_at: at,
+        description: "black bag",
+        last_message: { id: "m", content: "hi", created_at: at },
+        reasons: ["same_vehicle"],
+        shared_words: [],
+      },
+    ],
+    reports: [
+      {
+        id: "report-id",
+        tracking_code: "F-71",
+        vehicle: { id: "v", plate: "12", model: "car", color: "red" },
+        item_type: "bag",
+        description: "bag",
+        found_place: "seat",
+        found_at: at,
+        created_by: { id: "a", full_name: "Sara" },
+        private_mark: null,
+      },
+    ],
+  };
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (path.includes("/items?"))
+      return Response.json([item], { headers: { "X-Total-Count": "1" } });
+    return path.endsWith("/items/i") ? Response.json(item) : answer(path);
+  });
+}
+
+it("returns from a case to the item it was opened from", async () => {
+  serveOneItem();
+  render(<App gateway={{ read: readFrom(() => data), execute: vi.fn() }} />);
+  signIn();
+  fireEvent.click(await screen.findByRole("button", { name: "پرونده‌های من" }));
+  fireEvent.click(screen.getByRole("button", { name: "وسایل پیداشده" }));
+  fireEvent.change(screen.getByLabelText("نوع وسیله"), {
+    target: { value: "bag" },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /F-71/ }));
+  expect(window.location.pathname + window.location.search).toBe(
+    "/items/i?kind=bag",
+  );
+  fireEvent.click(await screen.findByText("مشاهدهٔ پرونده"));
+  await screen.findByRole("heading", { level: 2, name: /C-14/ });
+  expect(window.location.pathname + window.location.search).toBe(
+    "/cases/c?queue=mine",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "بازگشت به صف" }));
+  await screen.findByRole("heading", { level: 2, name: /F-71/ });
+  expect(window.location.pathname + window.location.search).toBe(
+    "/items/i?kind=bag",
+  );
+});
+
+it("opens the shared address of a case after the login and after a reload", async () => {
+  auth(operator);
+  window.history.replaceState(null, "", "/cases/c?queue=closed");
+  const gateway = { read: readFrom(() => data), execute: vi.fn() };
+  render(<App gateway={gateway} />);
+  signIn();
+  await screen.findByRole("heading", { level: 2, name: /C-14/ });
+  cleanup();
+  render(<App gateway={gateway} />);
+  await screen.findByRole("heading", { level: 2, name: /C-14/ });
+  expect(
+    screen.getByRole("button", { name: "بسته‌شده", pressed: true }),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByText("خروج"));
+  expect(window.location.pathname).toBe("/");
+});
+
+it("leads an address of another role to the cases", async () => {
+  auth(passenger);
+  window.history.replaceState(null, "", "/items/i");
+  render(<App />);
+  signIn();
+  await screen.findByRole("button", { name: /A.*B/ });
+  expect(window.location.pathname).toBe("/cases");
+});
+
+it("hides an old error after the page is left", async () => {
+  auth(passenger);
+  const refuse = async () => {
+    throw new HttpError(503, "");
+  };
+  const read = async () => ({
+    role: "passenger" as const,
+    revision: ++revision,
+    cases: [],
+  });
+  render(<App gateway={{ read, execute: refuse }} />);
+  signIn();
+  const row = await screen.findByRole("button", { name: /A.*B/ });
+  fireEvent.click(row);
+  const form = screen.getByRole("form", { name: "ثبت گزارش و شروع گفتگو" });
+  fireEvent.change(within(form).getByRole("textbox"), {
+    target: { value: "bag" },
+  });
+  fireEvent.submit(form);
+  await screen.findByText(/سرور الان شلوغ است/);
+  fireEvent.click(row);
+  await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
+  expect(screen.queryByText(/سرور الان شلوغ است/)).toBeNull();
 });

@@ -64,9 +64,7 @@ function view(props: Partial<Parameters<typeof Trips>[0]> = {}) {
       session={session}
       data={page(ticket)}
       view={firstView}
-      changeView={vi.fn()}
       actionError=""
-      open={vi.fn()}
       run={vi.fn(async () => true)}
       expire={vi.fn()}
       {...props}
@@ -84,6 +82,7 @@ const showTrips = async () =>
   fireEvent.click(await screen.findByRole("button", { name: "سفرهای من" }));
 
 beforeEach(() => {
+  window.history.replaceState(null, "", "/cases");
   serve();
 });
 afterEach(() => {
@@ -92,12 +91,11 @@ afterEach(() => {
 });
 
 it("opens a case from the list of cases", async () => {
-  const open = vi.fn();
-  render(view({ open }));
+  render(view());
   const row = await screen.findByRole("button", { name: /C-15/ });
   expect(row.textContent).toContain("At1");
   fireEvent.click(row);
-  expect(open).toHaveBeenCalledWith("c");
+  expect(window.location.pathname).toBe("/cases/c");
 });
 
 it("shows only the trips until the passenger has a case", async () => {
@@ -110,7 +108,7 @@ it("shows only the trips until the passenger has a case", async () => {
   expect(form.parentElement?.textContent).toContain("At1");
   expect(document.activeElement).toBe(form);
   fireEvent.click(screen.getByRole("button", { name: "بازگشت به فهرست" }));
-  expect(screen.queryByRole("form")).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
   expect(document.activeElement).toBe(row);
 });
 
@@ -122,8 +120,7 @@ const rows = () => screen.getAllByRole("button", { name: /C-3/ });
 
 it("loads the first cases of a trip, and the rest only when asked", async () => {
   const fetch = serve([trip("t1", 6)], casesOfTrip(6));
-  const open = vi.fn();
-  render(view({ open, session: newSession() }));
+  render(view({ session: newSession() }));
   await showTrips();
   const asked = () =>
     fetch.mock.calls.map(([path]) => path).filter((p) => p.includes("trip_id"));
@@ -153,7 +150,8 @@ it("loads the first cases of a trip, and the rest only when asked", async () => 
   expect(asked()).toHaveLength(before);
 
   fireEvent.click(rows()[0]);
-  expect(open).toHaveBeenLastCalledWith("c0");
+  expect(window.location.pathname).toBe("/cases/c0");
+  expect(rows()).toHaveLength(6);
   fireEvent.click(
     screen.getByRole("button", { name: "گزارش جدید برای این سفر" }),
   );
@@ -171,8 +169,7 @@ it("shows cached cases at once when the list is drawn again", async () => {
   await waitFor(() => expect(rows()).toHaveLength(2));
   cleanup();
   render(view({ session: sameSession }));
-  await showTrips();
-  fireEvent.click(await screen.findByRole("button", { name: /At1/ }));
+  await screen.findByRole("button", { name: /At1/, expanded: true });
   expect(rows()).toHaveLength(2);
 });
 
@@ -213,7 +210,6 @@ it("keeps the description when another item type is chosen", async () => {
       text: "blue bag",
     }),
   );
-  await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
 });
 
 it("keeps the report when saving fails or the form is closed", async () => {
@@ -226,7 +222,7 @@ it("keeps the report when saving fails or the form is closed", async () => {
   fireEvent.keyDown(box, { key: "Enter" });
   await screen.findByText("ثبت تأیید نشد");
   fireEvent.click(row);
-  expect(screen.queryByRole("form")).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
   expect(document.activeElement).toBe(row);
   await openReport(/At2/);
   expect(screen.getByDisplayValue("two keys")).toBeTruthy();
@@ -336,12 +332,24 @@ it("shows a spinner while the list and the chat are loading", async () => {
   expect(document.querySelector(".animate-spin")).toBeNull();
 });
 
-it("clears an old error when the report form is closed", async () => {
-  withoutCases();
-  const open = vi.fn();
-  render(view({ open, data: page(), actionError: "server is down" }));
-  const row = await openReport(/At1/);
-  open.mockClear();
-  fireEvent.click(row);
-  expect(open).toHaveBeenCalledWith("");
+it("opens a shared address of a trip, a report or an unknown case", async () => {
+  const show = (address: string, props = {}) => {
+    cleanup();
+    window.history.replaceState(null, "", address);
+    render(view({ data: page(), ...props }));
+  };
+  show("/trips/t2/report");
+  const form = await screen.findByRole("heading", {
+    name: "گزارش وسیلهٔ جامانده",
+  });
+  expect(form.parentElement?.textContent).toContain("At2");
+  show("/trips?trip=t1");
+  await screen.findByRole("button", { name: /At1/, expanded: true });
+  show("/cases/gone");
+  expect(screen.queryByText("این پرونده پیدا نشد.")).toBeNull();
+  show("/cases/gone", { data: { ...page(), missing: "gone" } });
+  expect(screen.getByText("این پرونده پیدا نشد.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "بازگشت به فهرست" }));
+  expect(window.location.pathname).toBe("/cases");
+  await screen.findByText("۱ پرونده");
 });

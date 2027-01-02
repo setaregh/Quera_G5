@@ -39,6 +39,18 @@ const detail: CaseDetail = {
     },
   ],
   notes: [{ author: amir, content: "called", created_at: at }],
+  reservations: [
+    {
+      status: "active",
+      item: {
+        id: "i",
+        reports: [
+          { tracking_code: "F-71", item_type: "earbuds" },
+          { tracking_code: "F-82", item_type: "earbuds" },
+        ],
+      },
+    },
+  ],
   events: [
     {
       event_type: "handed_off",
@@ -88,6 +100,14 @@ it("shows a case of the server in the panel", async () => {
   const [found] = data.cases;
   expect(found).toMatchObject({
     code: "C-14",
+    held: [
+      {
+        item: "i",
+        codes: ["F-71", "F-82"],
+        kind: "earbuds",
+        status: "active",
+      },
+    ],
     passenger: "Niloofar",
     owner: { id: "a", name: "Sara" },
     notes: [{ author: "Amir", text: "called", at }],
@@ -110,6 +130,22 @@ it("loads a case again only after it changed", async () => {
   state.version = 2;
   await read(session);
   expect(detailCalls(fetch)).toBe(2);
+});
+
+it("shows the new code of a reserved item that was merged", async () => {
+  const [held] = detail.reservations;
+  const [one] = held.item.reports;
+  let reports = [one];
+  serve(() => ({
+    ...detail,
+    reservations: [{ ...held, item: { ...held.item, reports } }],
+  }));
+  const session = newSession();
+  await read(session, firstView, "c");
+  reports = held.item.reports;
+  const data = await read(session, firstView, "c");
+  if (data.role !== "operator") throw new Error("wrong role");
+  expect(data.cases[0].held[0].codes).toEqual(["F-71", "F-82"]);
 });
 
 it("keeps loading a reply that is still being written", async () => {
@@ -169,11 +205,32 @@ it.each<[Action, string, object]>([
     "replies",
     { client_message_id: "id", content: "hi" },
   ],
+  [
+    { type: "reserve", ticket: "c", item: "i", reason: "same", seen: "m" },
+    "reservations",
+    {
+      client_action_id: "id",
+      item_id: "i",
+      reserve_reason: "same",
+      last_seen_message_id: "m",
+    },
+  ],
+  [
+    { type: "cancel", ticket: "c", reservation: "r", reason: "wrong" },
+    "reservations/r/cancel",
+    { client_action_id: "id", reason: "wrong" },
+  ],
+  [
+    { type: "deliver", ticket: "c", reservation: "r" },
+    "reservations/r/deliver",
+    { client_action_id: "id" },
+  ],
 ])("sends $type with the ID of the click", async (action, path, body) => {
   const { fetch } = serve(() => detail);
   await supportWorkflow.execute(newSession(), action, "id");
   const [url, init] = fetch.mock.calls[0];
-  expect(url).toBe(`/api/v1/support/cases/c/${path}`);
+  const base = path.startsWith("reservations") ? "" : "support/";
+  expect(url).toBe(`/api/v1/${base}cases/c/${path}`);
   expect(init?.method).toBe("POST");
   expect(JSON.parse(String(init?.body))).toEqual(body);
 });
@@ -194,11 +251,10 @@ it("says why the server refused", async () => {
 it("refuses an action that has no server route yet", async () => {
   const { fetch } = serve(() => detail);
   const action: Action = {
-    type: "deliver",
+    type: "stop",
     ticket: "c",
     version: 1,
-    reservation: "r",
-    reason: "",
+    message: "m",
   };
   await expect(
     supportWorkflow.execute(newSession(), action, "id"),
@@ -285,6 +341,37 @@ it("goes back a page when the last one becomes empty", async () => {
     more: false,
   });
 });
+
+it("jumps to the last filled page from an address far behind it", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (!path.includes("?")) return Response.json([]);
+    const query = new URLSearchParams(path.split("?")[1]);
+    asked.push(query.get("offset")!);
+    return Response.json(
+      query.get("offset") === "40" ? [{ id: "c", version: 1 }] : [],
+      { headers: { "X-Total-Count": "41" } },
+    );
+  });
+  await read(newSession(), { ...firstView, page: 400 }).catch(() => undefined);
+  expect(asked).toEqual(["7980", "40"]);
+});
+
+it.each([404, 422])(
+  "keeps the list when the open case is unknown: %i",
+  async (status) => {
+    const { loaded } = serveMany(1);
+    const serveList = fetch;
+    vi.stubGlobal("fetch", async (path: string) =>
+      path.includes("/cases/gone")
+        ? Response.json({}, { status })
+        : serveList(path),
+    );
+    const data = await read(newSession(), firstView, "gone");
+    expect(data.missing).toBe("gone");
+    expect(data.cases.map(({ id }) => id)).toEqual(loaded);
+  },
+);
 
 it.each<[Partial<CaseView>, Record<string, string | null>]>([
   [{ queue: "mine" }, { list: "mine", tracking_code: null, item_type: null }],

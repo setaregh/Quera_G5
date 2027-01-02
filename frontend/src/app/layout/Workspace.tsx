@@ -1,14 +1,29 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { FolderOpen, PackageSearch } from "lucide-react";
 import type { Session } from "../../shared/api";
-import type { Run, Workflow } from "../../shared/workflow";
+import {
+  firstView,
+  type CaseView,
+  type Run,
+  type Workflow,
+} from "../../shared/workflow";
 import { AppHeader } from "./AppHeader";
 import { MenuItem } from "./MenuItem";
 import { Items } from "../../features/operator/inventory/Items";
 import { Support } from "../../features/operator/support/Support";
+import {
+  caseViewHref,
+  caseViewOf,
+} from "../../features/operator/support/case-address";
 import { Trips } from "../../features/trips/Trips";
+import { go, goBack, useAddress } from "../../shared/address";
 import { Button, InlineAlert, Spinner } from "../../design-system";
 import { useWorkspace } from "../hooks/useWorkspace";
+
+const sections = {
+  operator: ["cases", "items"],
+  passenger: ["cases", "trips"],
+};
 
 export function Workspace({
   session,
@@ -22,23 +37,48 @@ export function Workspace({
   onSignOut: () => void;
 }) {
   const { user } = session;
-  const [inventory, show] = useState(false);
-  const noItems = gateway?.missing?.includes("items");
+  const { href, path, query } = useAddress();
+  const section = sections[user.role].includes(path[0]) ? path[0] : "";
+  const inventory = section === "items";
+  const ticket = section === "cases" ? (path[1] ?? "") : "";
+  const address = inventory ? firstView : caseViewOf(query);
+  const { queue, code, kind, page } = address;
+  const caseView = useMemo(
+    () => ({ queue, code, kind, page }),
+    [queue, code, kind, page],
+  );
   const operatorSupport = user.role === "operator" && !inventory;
   const {
     snapshot: data,
-    reportCode,
+    reported,
+    clearReported,
     currentTicket: current,
-    selectedTicket: ticket,
     readError: error,
     actionError: issue,
     saving,
-    caseView,
-    setCaseView,
     refresh,
     run: execute,
-    openTicket,
-  } = useWorkspace({ session, gateway, expire });
+  } = useWorkspace({
+    session,
+    gateway,
+    expire,
+    selectedTicket: ticket,
+    caseView,
+    onSaved: (saved) => {
+      if (saved.ticket) go(`/cases/${saved.ticket}`, { replace: true });
+      if (saved.reported)
+        go(`/items/${saved.reported.item}`, { replace: true });
+    },
+  });
+
+  useEffect(() => {
+    if (!section) go("/cases", { replace: true });
+  }, [section]);
+
+  const visited = useRef({ cases: "/cases", items: "/items" });
+  useEffect(() => {
+    visited.current[inventory ? "items" : "cases"] = href;
+  }, [inventory, href]);
 
   const main = useRef<HTMLElement>(null);
   const actionFocus = useRef<HTMLElement | null>(null);
@@ -90,16 +130,28 @@ export function Workspace({
   };
   const activity = saving ? (
     "در حال ثبت تغییرات…"
-  ) : !operatorSupport && gateway && !data && !error ? (
+  ) : user.role === "passenger" && gateway && !data && !error ? (
     <Spinner label="در حال دریافت" />
   ) : (
     ""
   );
 
-  const open = (id: string) => {
-    openTicket(id);
-    show(false);
+  const openIn = (target: "cases" | "items", id: string) => {
+    const [, search] = visited.current[target].split("?");
+    go(`/${target}/${id}${search ? `?${search}` : ""}`);
   };
+  const openCase = (id: string) => {
+    if (id) openIn("cases", id);
+    else goBack(caseViewHref(["cases"], caseView));
+  };
+  const openItem = (id: string) => {
+    clearReported();
+    openIn("items", id);
+  };
+  const changeView = (next: CaseView) =>
+    go(caseViewHref(ticket ? ["cases", ticket] : ["cases"], next), {
+      replace: next.code !== caseView.code,
+    });
   return (
     <>
       <AppHeader name={user.full_name} onSignOut={onSignOut}>
@@ -112,13 +164,13 @@ export function Workspace({
               Icon={FolderOpen}
               label="پرونده‌ها"
               current={!inventory}
-              onClick={() => show(false)}
+              onClick={() => go(visited.current.cases)}
             />
             <MenuItem
               Icon={PackageSearch}
               label="وسایل پیداشده"
               current={inventory}
-              onClick={() => show(true)}
+              onClick={() => go(visited.current.items)}
             />
           </nav>
         )}
@@ -135,24 +187,18 @@ export function Workspace({
             ندارد.
           </InlineAlert>
         )}
-        {inventory && noItems && (
-          <InlineAlert tone="warning">
-            ثبت گزارش راننده فعال است. فهرست و ویرایش وسایل هنوز در دسترس نیست.
-          </InlineAlert>
-        )}
         <p
           role="status"
           className={activity && inventory ? undefined : "sr-only"}
         >
           {activity}
         </p>
-        {!operatorSupport && error && (
+        {user.role === "passenger" && error && (
           <div className="flex flex-wrap items-center gap-3">
             <InlineAlert>{error}</InlineAlert>
             <Button onClick={refresh}>تلاش دوباره</Button>
           </div>
         )}
-        {inventory && issue && <InlineAlert>{issue}</InlineAlert>}
         <fieldset disabled={saving} className="min-w-0">
           <legend className="sr-only">محتوای بخش جاری</legend>
           {user.role === "passenger" ? (
@@ -160,32 +206,32 @@ export function Workspace({
               session={session}
               data={data?.role === "passenger" ? data : undefined}
               view={caseView}
-              changeView={setCaseView}
               current={current}
               actionError={issue}
-              open={open}
               run={run}
               expire={expire}
             />
           ) : inventory ? (
             <Items
-              lookup={gateway ? { token: session.token, expire } : undefined}
-              reportCode={reportCode}
-              data={data?.role === "operator" && !noItems ? data : undefined}
-              user={user}
+              session={session}
+              expire={expire}
               run={run}
-              open={open}
+              openCase={openCase}
+              reported={reported}
+              clearReported={clearReported}
+              saving={saving}
+              actionError={issue}
             />
           ) : (
             <Support
-              missing={gateway?.missing}
+              openItem={openItem}
               data={data?.role === "operator" ? data : undefined}
               user={user}
               run={run}
-              open={open}
+              open={openCase}
               selected={ticket}
               view={caseView}
-              changeView={setCaseView}
+              changeView={changeView}
               connected={Boolean(gateway)}
               readError={error}
               actionError={issue}

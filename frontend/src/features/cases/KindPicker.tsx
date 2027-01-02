@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { types, type Kind } from "../../shared/workflow";
-import { kindIcons } from "../cases/kindIcons";
+import { kindIcons } from "./kindIcons";
 
 export function KindPicker({
   kind,

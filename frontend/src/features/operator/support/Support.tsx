@@ -3,6 +3,7 @@ import { MessagesSquare } from "lucide-react";
 import type { CaseView } from "../../../shared/workflow";
 import type { OperatorPanelProps } from "../types";
 import { Chat } from "../../cases/Chat";
+import { UnopenedCase } from "../../cases/UnopenedCase";
 import { CaseDetails } from "./CaseDetails";
 import { CaseQueue } from "./CaseQueue";
 import { CaseSummary } from "./CaseSummary";
@@ -21,6 +22,7 @@ type SupportProps = OperatorPanelProps & {
   readError: string;
   actionError: string;
   retry: () => void;
+  openItem: (id: string) => void;
 };
 
 export function Support(props: SupportProps) {
@@ -37,6 +39,7 @@ export function Support(props: SupportProps) {
   } = props;
   const [lastOpened, setLastOpened] = useState("");
   const ticket = data?.cases.find((c) => c.id === selected);
+  if (selected && selected !== lastOpened) setLastOpened(selected);
 
   return (
     <section
@@ -48,7 +51,7 @@ export function Support(props: SupportProps) {
       </h1>
       {actionError && !ticket && <InlineAlert>{actionError}</InlineAlert>}
       <SplitView
-        showDetail={Boolean(ticket)}
+        showDetail={Boolean(selected)}
         list={
           <CaseQueue
             cases={data?.cases}
@@ -61,24 +64,21 @@ export function Support(props: SupportProps) {
             connected={connected}
             readError={readError}
             retry={retry}
-            openCase={(id) => {
-              setLastOpened(id);
-              open(id);
-            }}
+            openCase={open}
           />
         }
       >
+        {selected && readError && (
+          <div className="grid justify-items-start gap-2 queue:hidden">
+            <InlineAlert>{readError}</InlineAlert>
+            <Button variant="secondary" onClick={retry}>
+              تلاش دوباره
+            </Button>
+          </div>
+        )}
         {ticket ? (
           <>
             {actionError && <InlineAlert>{actionError}</InlineAlert>}
-            {readError && (
-              <div className="grid justify-items-start gap-2 queue:hidden">
-                <InlineAlert>{readError}</InlineAlert>
-                <Button variant="secondary" onClick={retry}>
-                  تلاش دوباره
-                </Button>
-              </div>
-            )}
             <div className="grid min-w-0 content-start items-start gap-4 @2xl:grid-cols-[minmax(0,1fr)_18rem] @4xl:grid-cols-[minmax(0,1fr)_20rem] panes:min-h-0 panes:flex-1 panes:grid-rows-[minmax(0,1fr)] panes:items-stretch">
               <Chat
                 ticket={ticket}
@@ -98,6 +98,11 @@ export function Support(props: SupportProps) {
               <CaseDetails key={ticket.id} c={ticket} {...props} />
             </div>
           </>
+        ) : selected ? (
+          <UnopenedCase
+            missing={data?.missing === selected}
+            back={() => open("")}
+          />
         ) : (
           <EmptyState
             Icon={MessagesSquare}

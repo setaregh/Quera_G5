@@ -62,6 +62,15 @@ it("lists the cases and loads only the opened chat", async () => {
   expect(opened.revision).toBeGreaterThan(list.revision);
 });
 
+it("keeps the list when the opened case is unknown", async () => {
+  const session = newSession();
+  serve([serverChat()]);
+  const data = await read(session, "gone");
+  expect(data.missing).toBe("gone");
+  expect(data.cases.map((c) => c.code)).toEqual(["C-101"]);
+  expect((await read(session, "case-1")).missing).toBe("");
+});
+
 it("shows the operator who accepted the case", async () => {
   const session = newSession();
   const server = serve([serverChat({ status: "waiting" })]);
