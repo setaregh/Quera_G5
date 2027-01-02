@@ -10,7 +10,7 @@ tested.
 | Versions | Python 3.13.16, PostgreSQL 18.7 (Docker), FastAPI 0.169.1, SQLAlchemy 2.0.59, asyncpg 0.32.0 |
 | Machine | macOS on Apple silicon, from a new clone with an empty database, following only the README |
 
-**Summary:** all 604 backend tests and all 131 frontend tests pass. The six main scenarios of the brief, merging
+**Summary:** all 604 backend tests and all 142 frontend tests pass. The six main scenarios of the brief, merging
 and a full path from a new report to its delivery are tested through the API. The real AI provider is not
 tested yet.
 
@@ -217,8 +217,8 @@ The UI suite uses jsdom with controlled fetch and workflow responses.
 ### Support panel against the real backend
 
 Run on 31 December 2026 on macOS, Node.js 22.14.0, with two signed-in browser tabs and the seeded
-development database. In `src/features/operator/support/`, `support-api.test.ts` adds 11 tests of the adapter and
-`Support.test.tsx` adds 9 of the case list and page.
+development database. In `src/features/support/tests/`, `support-queries.test.tsx` tests the requests
+and queries, and `Support.test.tsx` tests the case list and page.
 
 | Exercise | Observed |
 | --- | --- |
@@ -244,7 +244,7 @@ appeared once, and the passenger received the operator reply without the private
 ### Found items, reservation and delivery in the browser
 
 Run on 2 January 2027 on macOS with `AI_MODE=mock` and the development database. The passenger's steps were sent
-to the API. `Items.test.tsx` covers the same page with 14 tests, and the whole frontend suite passes 131.
+to the API. `Items.test.tsx` covers the same page with 15 tests, and the whole frontend suite passes 142.
 
 | Step | Observed |
 | --- | --- |

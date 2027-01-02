@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { CircleUserRound, LogOut } from "lucide-react";
-import { Brand } from "../../shared/components/Brand";
-import { Button } from "../../design-system";
+import { Brand } from "@/components/Brand";
+import { Button } from "@/components/ui/button";
 
 export function AppHeader({
   name,
